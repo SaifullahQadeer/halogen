@@ -1,0 +1,6 @@
+Photo-scanned PBR textures from Poly Haven (https://polyhaven.com), licensed CC0 (public domain).
+Downloaded at 1K: <id>_diff.jpg (colour), <id>_nor.jpg (OpenGL normal), <id>_rough.jpg (roughness).
+
+concrete_floor_worn_001, concrete_wall_008, precast_concrete_wall, red_brick_03,
+worn_corrugated_iron, container_side, weathered_planks, metal_plate,
+green_metal_rust, rusty_metal_02, painted_metal_shutter

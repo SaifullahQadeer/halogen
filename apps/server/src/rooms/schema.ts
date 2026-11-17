@@ -1,0 +1,59 @@
+import { schema, t, type SchemaType } from "@colyseus/schema";
+
+/**
+ * Public network view of a player — what *other* clients need to render and
+ * score them. Quantised int16 fields (cm, 1e-4 rad) halve patch size versus
+ * float32, and schema delta encoding sends only fields that changed.
+ * The owner's full predicted state travels separately (Msg.Self).
+ */
+export const NetPlayer = schema(
+  {
+    name: t.string(),
+    color: t.uint32(),
+    isBot: t.boolean(),
+    x: t.int16(),
+    y: t.int16(),
+    z: t.int16(),
+    vx: t.int16(),
+    vy: t.int16(),
+    vz: t.int16(),
+    yaw: t.int16(),
+    pitch: t.int16(),
+    /** 0..255 → crouch amount 0..1 */
+    crouch: t.uint8(),
+    /** bit0 alive · bit1 grounded · bit2 sliding · bit3 sprinting · bit4 protected */
+    flags: t.uint8(),
+    health: t.uint8(),
+    weapon: t.uint8(),
+    kills: t.uint16(),
+    deaths: t.uint16(),
+    assists: t.uint16(),
+    score: t.uint32(),
+    /** Accuracy percent (0..100). */
+    acc: t.uint8(),
+    /** Server-measured round trip (ms); 0 for bots. */
+    ping: t.uint16(),
+  },
+  "NetPlayer",
+);
+export type NetPlayer = SchemaType<typeof NetPlayer>;
+
+export const ArenaState = schema(
+  {
+    mapId: t.string(),
+    roomName: t.string(),
+    tick: t.uint32(),
+    phase: t.string(),
+    timeLeft: t.float32(),
+    /** Seconds until the next match starts (during intermission). */
+    nextMatchIn: t.float32(),
+    killLimit: t.uint16(),
+    winnerId: t.string(),
+    mode: t.string(),
+    scoreA: t.uint16(),
+    scoreB: t.uint16(),
+    players: t.map(NetPlayer),
+  },
+  "ArenaState",
+);
+export type ArenaState = SchemaType<typeof ArenaState>;

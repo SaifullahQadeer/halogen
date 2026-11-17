@@ -1,0 +1,220 @@
+import type { Vec3 } from "./math";
+import type { Loadout, WeaponId, WeaponSlot, FireMode } from "./weapons";
+
+/** Button bitmask carried by every input command. */
+export const Btn = {
+  Fire: 1 << 0,
+  Ads: 1 << 1,
+  Jump: 1 << 2,
+  Crouch: 1 << 3,
+  Sprint: 1 << 4,
+  Reload: 1 << 5,
+  /** Cycle the weapon's fire mode (edge-triggered). */
+  FireMode: 1 << 6,
+} as const;
+
+/**
+ * One tick of player intent. Sent client → host every tick.
+ * Wire size when packed: seq u32, move i8×2, yaw/pitch f32×2 (or i16
+ * quantised), buttons u8, slot u8 ≈ 14 bytes.
+ */
+export interface InputCommand {
+  seq: number;
+  /** Strafe (-1 left … 1 right). */
+  moveX: number;
+  /** Forward (-1 back … 1 forward). */
+  moveZ: number;
+  yaw: number;
+  pitch: number;
+  buttons: number;
+  /** Requested active weapon slot. */
+  slot: WeaponSlot;
+  /**
+   * Server tick (may be fractional) at which the client was rendering remote
+   * players when this command was issued — the server rewinds hitboxes to it.
+   */
+  viewTick?: number;
+}
+
+export const emptyInput = (seq = 0, yaw = 0, pitch = 0, slot: WeaponSlot = 0): InputCommand => ({
+  seq,
+  moveX: 0,
+  moveZ: 0,
+  yaw,
+  pitch,
+  buttons: 0,
+  slot,
+});
+
+export type BotDifficulty = "easy" | "normal" | "hard";
+
+/** "tdm": red vs blue, no friendly fire, team kill total wins. "ffa": everyone for themselves. */
+export type MatchMode = "ffa" | "tdm";
+
+export interface MatchSettings {
+  mode: MatchMode;
+  mapId: string;
+  killLimit: number;
+  /** Seconds; 0 = unlimited. */
+  timeLimit: number;
+  botCount: number;
+  botDifficulty: BotDifficulty;
+}
+
+export const DEFAULT_MATCH: MatchSettings = {
+  mode: "tdm",
+  mapId: "kiln",
+  killLimit: 25,
+  timeLimit: 8 * 60,
+  botCount: 5,
+  botDifficulty: "normal",
+};
+
+export type MatchPhase = "live" | "ended";
+
+export interface PlayerSnapshot {
+  id: string;
+  name: string;
+  color: number;
+  isBot: boolean;
+  pos: Vec3;
+  vel: Vec3;
+  yaw: number;
+  pitch: number;
+  /** 0 standing … 1 fully crouched. */
+  crouch: number;
+  grounded: boolean;
+  sliding: boolean;
+  sprinting: boolean;
+  alive: boolean;
+  health: number;
+  /** Seconds until respawn (0 when alive). */
+  respawnIn: number;
+  protectedFor: number;
+  slot: WeaponSlot;
+  weapon: WeaponId;
+  loadout: Loadout;
+  ammo: [number, number];
+  /** Fire mode of the held weapon. */
+  fireMode: FireMode;
+  /** 0..1 progress, or -1 when not reloading. */
+  reload: number;
+  /** 0..1 draw progress (1 = ready). */
+  draw: number;
+  ads: number;
+  /** Current total cone half-angle (radians) — drives the dynamic crosshair. */
+  spread: number;
+  recoilPitch: number;
+  recoilYaw: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  streak: number;
+  shotsFired: number;
+  shotsHit: number;
+  headshots: number;
+  lastInputSeq: number;
+  /** Round-trip latency in ms (online only; undefined for bots / offline). */
+  ping?: number;
+}
+
+export interface WorldSnapshot {
+  tick: number;
+  time: number;
+  phase: MatchPhase;
+  timeLeft: number;
+  killLimit: number;
+  winnerId: string | null;
+  mode: MatchMode;
+  /** Team kill totals [red, blue] (team modes). */
+  teamScores: [number, number];
+  players: PlayerSnapshot[];
+  /** Online intermission countdown (seconds) while phase is "ended". */
+  nextMatchIn?: number;
+}
+
+export interface ImpactInfo {
+  point: Vec3;
+  normal: Vec3;
+  /** Player id that was hit, or null for world / miss. */
+  playerId: string | null;
+  headshot: boolean;
+  /** False when the ray reached max range without hitting anything. */
+  hit: boolean;
+}
+
+export type GameEvent =
+  | { type: "shot"; shooter: string; weapon: WeaponId; origin: Vec3; impacts: ImpactInfo[] }
+  | { type: "damage"; attacker: string; victim: string; amount: number; headshot: boolean; health: number; from: Vec3 }
+  | { type: "kill"; killer: string; victim: string; weapon: WeaponId; headshot: boolean; streak: number }
+  | { type: "assist"; player: string; victim: string }
+  | { type: "spawn"; player: string; pos: Vec3; yaw: number }
+  | { type: "reload"; player: string; weapon: WeaponId }
+  | { type: "dryfire"; player: string }
+  | { type: "firemode"; player: string; weapon: WeaponId; mode: FireMode }
+  | { type: "jump"; player: string }
+  | { type: "land"; player: string; speed: number }
+  | { type: "slide"; player: string }
+  | { type: "match"; phase: MatchPhase; winnerId: string | null }
+  | { type: "joined"; player: string; name: string }
+  | { type: "left"; player: string; name: string };
+
+/** Messages exchanged with the multiplayer server. */
+export const Msg = {
+  /** C→S InputBatch */
+  Input: "in",
+  /** C→S Loadout for next respawn */
+  Loadout: "lo",
+  /** S→C EventBatch[] */
+  Event: "ev",
+  /** S→C server timestamp, echoed back by the client as Pong */
+  Ping: "pi",
+  /** C→S echo of Ping */
+  Pong: "po",
+  /** S→C packed authoritative state of the receiving player (prediction) */
+  Self: "me",
+} as const;
+
+/** Client → server input batch (last N commands, redundancy against drops). */
+export interface InputBatch {
+  cmds: InputCommand[];
+}
+
+/** Gameplay events grouped by the server tick they happened on. */
+export interface EventBatch {
+  t: number;
+  e: GameEvent[];
+}
+
+export interface JoinOptions {
+  name: string;
+  loadout: Loadout;
+}
+
+/** Options for creating an online room (validated server-side). */
+export interface CreateRoomOptions {
+  roomName: string;
+  mode?: MatchMode;
+  /** Map id (see MAPS); unknown ids fall back to the default map. */
+  mapId?: string;
+  maxHumans: number;
+  botFill: number;
+  botDifficulty: BotDifficulty;
+  killLimit: number;
+  timeLimit: number;
+}
+
+/** Lobby listing metadata published by every arena room. */
+export interface RoomMeta {
+  roomName: string;
+  mode?: MatchMode;
+  mapId: string;
+  humans: number;
+  bots: number;
+  maxHumans: number;
+  killLimit: number;
+  timeLimit: number;
+  botDifficulty: BotDifficulty;
+  phase: MatchPhase;
+}

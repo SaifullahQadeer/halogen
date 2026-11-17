@@ -1,0 +1,442 @@
+import { Room, type Client } from "@colyseus/core";
+import {
+  BotManager,
+  DEFAULT_LOADOUT,
+  DEFAULT_MATCH,
+  GameWorld,
+  isValidLoadout,
+  MAPS,
+  MAX_PLAYERS,
+  MAX_REWIND_TICKS,
+  Msg,
+  NET,
+  NET_FLAG,
+  PLAYER_COLORS,
+  Q,
+  ROOM_LIMITS,
+  TICK_DT,
+  WEAPON_INDEX,
+  emptyInput,
+  packSelf,
+  type BotDifficulty,
+  type CreateRoomOptions,
+  type EventBatch,
+  type GameEvent,
+  type InputCommand,
+  type JoinOptions,
+  type Loadout,
+  type MatchSettings,
+  type RoomMeta,
+} from "@halogen/shared";
+import { ArenaState, NetPlayer } from "./schema";
+
+/** Per-connection input buffer and bookkeeping. */
+interface Seat {
+  client: Client;
+  queue: InputCommand[];
+  lastSeq: number;
+  starved: number;
+  /** After running dry, wait for a small cushion before consuming again (jitter buffer). */
+  buffering: boolean;
+  last: InputCommand;
+  recvThisSecond: number;
+  ping: number;
+}
+
+const MAX_QUEUE = 10;
+/** Commands kept queued before consumption resumes after running dry. */
+const JITTER_CUSHION = 2;
+const MAX_CMDS_PER_SEC = 100;
+const NAME_RE = /[^\p{L}\p{N} _\-.]/gu;
+/**
+ * Event types only the acting player cares about — and that player already
+ * predicted them locally, so the server never needs to send them.
+ */
+const PREDICTED_SELF_ONLY = new Set<GameEvent["type"]>(["reload", "dryfire", "jump", "slide", "firemode"]);
+
+/**
+ * Authoritative online arena. Runs the same GameWorld as single-player at
+ * 60 Hz. Bandwidth plan:
+ *  - public schema (quantised, delta-encoded) patched at 20 Hz;
+ *  - each human gets its own packed authoritative state at 20 Hz (prediction);
+ *  - gameplay events batched every 2 ticks and filtered per recipient.
+ */
+export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; metadata: RoomMeta }> {
+  override patchRate = NET.patchMs;
+  private world!: GameWorld;
+  private bots!: BotManager;
+  private seats = new Map<string, Seat>();
+  private targetBots = 0;
+  private acc = 0;
+  private colorIdx = 0;
+  private batches: EventBatch[] = [];
+  private ticksSinceFlush = 0;
+  private intermission = 0;
+  private displayName = "Arena";
+  private simMs = { total: 0, ticks: 0, max: 0, samples: [] as number[] };
+
+  override onCreate(options: Partial<CreateRoomOptions> & Partial<JoinOptions> = {}) {
+    const maxHumans = clampInt(options.maxHumans, ROOM_LIMITS.minHumans, ROOM_LIMITS.maxHumans, ROOM_LIMITS.defaultHumans);
+    const settings: MatchSettings = {
+      ...DEFAULT_MATCH,
+      mode: options.mode === "ffa" ? "ffa" : "tdm",
+      mapId: typeof options.mapId === "string" && MAPS[options.mapId] ? options.mapId : DEFAULT_MATCH.mapId,
+      botCount: clampInt(options.botFill, 0, MAX_PLAYERS - 1, 3),
+      botDifficulty: (["easy", "normal", "hard"] as const).includes(options.botDifficulty as BotDifficulty) ? (options.botDifficulty as BotDifficulty) : "normal",
+      killLimit: clampInt(options.killLimit, 5, 100, DEFAULT_MATCH.killLimit),
+      timeLimit: clampInt(options.timeLimit, 0, 30 * 60, DEFAULT_MATCH.timeLimit),
+    };
+    const cleanName = typeof options.roomName === "string" ? options.roomName.replace(NAME_RE, "").trim().slice(0, ROOM_LIMITS.nameMax) : "";
+    this.displayName = cleanName || `${typeof options.name === "string" ? options.name.replace(NAME_RE, "").slice(0, 16) : "Open"}'s arena`;
+    this.maxClients = maxHumans;
+    this.world = new GameWorld(settings, (Date.now() & 0xffff) + 1);
+    this.bots = new BotManager(this.world, settings.botDifficulty, Date.now() & 0xffff);
+    this.targetBots = settings.botCount;
+
+    this.state = new ArenaState();
+    this.state.mapId = settings.mapId;
+    this.state.roomName = this.displayName;
+    this.state.killLimit = settings.killLimit;
+    this.state.mode = settings.mode;
+    this.state.phase = "live";
+    this.balanceBots();
+    this.publishMeta();
+
+    this.onMessage(Msg.Input, (client: Client, batch: unknown) => this.receiveInputs(client, batch));
+    this.onMessage(Msg.Loadout, (client: Client, l: unknown) => {
+      const lo = l as Loadout;
+      if (lo && typeof lo === "object" && isValidLoadout(lo)) this.world.requestLoadout(client.sessionId, lo);
+    });
+    this.onMessage(Msg.Pong, (client: Client, sent: unknown) => {
+      const seat = this.seats.get(client.sessionId);
+      if (seat && typeof sent === "number") {
+        const rtt = Math.max(0, Math.min(5000, Date.now() - sent));
+        seat.ping = seat.ping === 0 ? rtt : Math.round(seat.ping * 0.7 + rtt * 0.3);
+      }
+    });
+
+    this.setSimulationInterval((deltaMs) => this.update(deltaMs), 1000 / 60);
+    this.clock.setInterval(() => {
+      const now = Date.now();
+      for (const s of this.seats.values()) {
+        s.recvThisSecond = 0;
+        s.client.send(Msg.Ping, now);
+      }
+    }, 1000);
+  }
+
+  override onJoin(client: Client, options: Partial<JoinOptions> = {}) {
+    // Make room for the human by retiring a bot if the arena is full.
+    if (this.world.players.size >= MAX_PLAYERS) {
+      const botId = this.bots.ids()[0];
+      if (botId) this.bots.removeBot(botId);
+    }
+    const name = this.uniqueName(typeof options.name === "string" ? options.name.replace(NAME_RE, "").trim().slice(0, 16) : "");
+    const loadout = options.loadout && isValidLoadout(options.loadout) ? options.loadout : DEFAULT_LOADOUT;
+    this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor() });
+    const last = emptyInput(0);
+    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0 });
+    this.queueEvent({ type: "joined", player: client.sessionId, name });
+    this.balanceBots();
+    this.publishMeta();
+  }
+
+  /** Unexpected disconnect: hold the seat for 10 s so the SDK can reconnect. */
+  override async onDrop(client: Client) {
+    try {
+      await this.allowReconnection(client, 10);
+    } catch {
+      /* window expired — onLeave follows */
+    }
+  }
+
+  override onReconnect(client: Client) {
+    const seat = this.seats.get(client.sessionId);
+    if (seat) {
+      seat.client = client;
+      seat.queue = [];
+    }
+  }
+
+  override onLeave(client: Client) {
+    const p = this.world.players.get(client.sessionId);
+    if (p) this.queueEvent({ type: "left", player: p.id, name: p.name });
+    this.world.removePlayer(client.sessionId);
+    this.seats.delete(client.sessionId);
+    this.state.players.delete(client.sessionId);
+    this.balanceBots();
+    this.publishMeta();
+  }
+
+  override onDispose() {
+    this.world.dispose();
+  }
+
+  // ── Roster helpers ─────────────────────────────────────────────────
+  private uniqueName(base: string) {
+    const name = base || "Operator";
+    const taken = new Set([...this.world.players.values()].map((p) => p.name.toLowerCase()));
+    if (!taken.has(name.toLowerCase())) return name;
+    for (let i = 2; i < 100; i++) {
+      const candidate = `${name.slice(0, 13)} ${i}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+    return `${name.slice(0, 10)} ${Date.now() % 1000}`;
+  }
+
+  private nextColor() {
+    return PLAYER_COLORS[this.colorIdx++ % PLAYER_COLORS.length];
+  }
+
+  /** humans + bots = min(humans + target bots, arena capacity). */
+  private balanceBots() {
+    const want = Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.seats.size));
+    while (this.bots.count < want) this.bots.addBot(this.nextColor());
+    while (this.bots.count > want) this.bots.removeBot(this.bots.ids()[0]);
+  }
+
+  private metaReady = false;
+
+  /** Lobby listing: set directly during onCreate, persisted via setMatchmaking afterwards. */
+  private publishMeta() {
+    const s = this.world.settings;
+    const meta: RoomMeta = {
+      roomName: this.displayName,
+      mode: s.mode,
+      mapId: s.mapId,
+      humans: this.seats.size,
+      bots: this.bots.count,
+      maxHumans: this.maxClients,
+      killLimit: s.killLimit,
+      timeLimit: s.timeLimit,
+      botDifficulty: s.botDifficulty,
+      phase: this.world.phase,
+    };
+    if (!this.metaReady) {
+      this.metadata = meta;
+      this.metaReady = true;
+    } else {
+      void this.setMatchmaking({ metadata: meta }).catch(() => undefined);
+    }
+  }
+
+  // ── Input ──────────────────────────────────────────────────────────
+  /** Validate and buffer a batch (redundant copies are deduped by seq). */
+  private receiveInputs(client: Client, batch: unknown) {
+    const seat = this.seats.get(client.sessionId);
+    const cmds = (batch as { cmds?: unknown })?.cmds;
+    if (!seat || !Array.isArray(cmds)) return;
+    for (const raw of cmds.slice(0, 8)) {
+      const c = sanitize(raw, this.world.tick);
+      if (!c || c.seq <= seat.lastSeq || c.seq > seat.lastSeq + 600) continue;
+      if (++seat.recvThisSecond > MAX_CMDS_PER_SEC) break;
+      seat.lastSeq = c.seq;
+      seat.queue.push(c);
+    }
+    // Bound input latency: if the client got ahead, drop the oldest commands.
+    while (seat.queue.length > MAX_QUEUE) seat.queue.shift();
+  }
+
+  // ── Simulation ─────────────────────────────────────────────────────
+  private update(deltaMs: number) {
+    this.acc += Math.min(deltaMs / 1000, 0.25);
+    while (this.acc >= TICK_DT) {
+      this.acc -= TICK_DT;
+      const t0 = performance.now();
+      this.stepOnce();
+      const ms = performance.now() - t0;
+      this.simMs.total += ms;
+      this.simMs.ticks++;
+      this.simMs.max = Math.max(this.simMs.max, ms);
+      if (this.simMs.samples.length < 20000) this.simMs.samples.push(ms);
+    }
+  }
+
+  private stepOnce() {
+    const inputs = new Map<string, InputCommand | InputCommand[]>(this.bots.think());
+    for (const [id, seat] of this.seats) {
+      // Each client command simulates exactly one tick (no re-running stale input),
+      // so the server stays in lock-step with the client's prediction.
+      if (seat.queue.length === 0) seat.buffering = true;
+      if (seat.buffering && seat.queue.length < JITTER_CUSHION) {
+        if (++seat.starved > NET.starveTicks) {
+          // Client stalled (tab hidden / connection hiccup): stop moving & firing.
+          inputs.set(id, emptyInput(seat.last.seq, seat.last.yaw, seat.last.pitch, seat.last.slot));
+        }
+        continue;
+      }
+      seat.buffering = false;
+      seat.starved = 0;
+      // Catch up gently when the client got ahead (clock drift, burst delivery).
+      const take = seat.queue.length > 4 ? 2 : 1;
+      const cmds = seat.queue.splice(0, take);
+      seat.last = cmds[cmds.length - 1];
+      inputs.set(id, cmds.length === 1 ? cmds[0] : cmds);
+    }
+    const events = this.world.step(inputs);
+    this.bots.observe(events);
+
+    // Match lifecycle: intermission then restart.
+    if (this.world.phase === "ended") {
+      if (this.intermission <= 0) {
+        this.intermission = NET.intermission;
+        this.publishMeta();
+      }
+      this.intermission -= TICK_DT;
+      if (this.intermission <= 0) {
+        this.world.restartMatch();
+        this.intermission = 0;
+        this.publishMeta();
+      }
+    }
+
+    if (events.length) this.batches.push({ t: this.world.tick, e: events.map(roundEvent) });
+    if (this.pendingExtra.length) {
+      this.batches.push({ t: this.world.tick, e: this.pendingExtra });
+      this.pendingExtra = [];
+    }
+    if (++this.ticksSinceFlush >= NET.eventFlushTicks) this.flushEvents();
+  }
+
+  private pendingExtra: GameEvent[] = [];
+  private queueEvent(e: GameEvent) {
+    this.pendingExtra.push(e);
+  }
+
+  /** Send each client only the events it needs. */
+  private flushEvents() {
+    this.ticksSinceFlush = 0;
+    if (this.batches.length === 0) return;
+    for (const [id, seat] of this.seats) {
+      const out: EventBatch[] = [];
+      for (const b of this.batches) {
+        const e = b.e.filter((ev) => relevant(ev, id));
+        if (e.length) out.push({ t: b.t, e });
+      }
+      if (out.length) seat.client.send(Msg.Event, out);
+    }
+    this.batches = [];
+  }
+
+  /** Mirror simulation → schema and send owners their private state, at patch time only. */
+  override onBeforePatch() {
+    const s = this.state;
+    const w = this.world;
+    s.tick = w.tick;
+    s.phase = w.phase;
+    s.timeLeft = Math.round(w.timeLeft * 10) / 10;
+    s.nextMatchIn = Math.max(0, Math.round(this.intermission * 10) / 10);
+    s.killLimit = w.settings.killLimit;
+    s.winnerId = w.winnerId ?? "";
+    s.scoreA = w.teamKills[0];
+    s.scoreB = w.teamKills[1];
+    for (const p of w.players.values()) {
+      let n = s.players.get(p.id);
+      if (!n) {
+        n = new NetPlayer();
+        n.name = p.name;
+        n.color = p.color;
+        n.isBot = p.isBot;
+        s.players.set(p.id, n);
+      }
+      n.x = Math.round(p.pos.x * Q.pos);
+      n.y = Math.round(p.pos.y * Q.pos);
+      n.z = Math.round(p.pos.z * Q.pos);
+      n.vx = Math.round(p.vel.x * Q.vel);
+      n.vy = Math.round(p.vel.y * Q.vel);
+      n.vz = Math.round(p.vel.z * Q.vel);
+      n.yaw = Math.round(Q.wrapAngle(p.yaw + p.recoilYaw) * Q.ang);
+      n.pitch = Math.round((p.pitch + p.recoilPitch) * Q.ang);
+      n.crouch = Math.round(p.crouch * 255);
+      n.flags =
+        (p.alive ? NET_FLAG.alive : 0) |
+        (p.grounded ? NET_FLAG.grounded : 0) |
+        (p.sliding ? NET_FLAG.sliding : 0) |
+        (p.sprinting ? NET_FLAG.sprinting : 0) |
+        (p.protectedFor > 0 ? NET_FLAG.protected : 0) |
+        (p.reloadTimer >= 0 ? NET_FLAG.reloading : 0) |
+        (p.ads > 0.5 ? NET_FLAG.ads : 0);
+      n.health = Math.max(0, Math.min(255, Math.ceil(p.health)));
+      n.weapon = WEAPON_INDEX.indexOf(p.weapons[p.slot].id);
+      n.kills = p.kills;
+      n.deaths = p.deaths;
+      n.assists = p.assists;
+      n.score = p.score;
+      n.acc = p.shotsFired > 0 ? Math.round((p.shotsHit / p.shotsFired) * 100) : 0;
+      n.ping = this.seats.get(p.id)?.ping ?? 0;
+    }
+    for (const id of [...s.players.keys()]) if (!w.players.has(id)) s.players.delete(id);
+    for (const [id, seat] of this.seats) {
+      const p = w.players.get(id);
+      if (p) seat.client.send(Msg.Self, packSelf(p, p.lastInputSeq, w.tick));
+    }
+  }
+
+  /** Diagnostics for load tests. */
+  get stats() {
+    const avg = this.simMs.ticks ? this.simMs.total / this.simMs.ticks : 0;
+    const sorted = [...this.simMs.samples].sort((a, b) => a - b);
+    const p99 = sorted.length ? sorted[Math.floor(sorted.length * 0.99)] : 0;
+    return { tick: this.world.tick, players: this.world.players.size, humans: this.seats.size, avgTickMs: avg, p99TickMs: p99, maxTickMs: this.simMs.max };
+  }
+
+  resetStats() {
+    this.simMs = { total: 0, ticks: 0, max: 0, samples: [] };
+  }
+}
+
+/** Which events a given client should receive. */
+const relevant = (e: GameEvent, id: string): boolean => {
+  switch (e.type) {
+    case "damage":
+      return e.attacker === id || e.victim === id;
+    case "assist":
+      return e.player === id;
+    case "shot":
+      return e.shooter !== id; // the shooter predicted its own shot
+    case "land":
+      return e.player !== id;
+    case "firemode":
+      return false; // predicted by the owner, irrelevant to everyone else
+    default:
+      return !PREDICTED_SELF_ONLY.has(e.type);
+  }
+};
+
+const clampInt = (v: unknown, lo: number, hi: number, dflt: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : dflt;
+
+const finite = (v: unknown, dflt = 0) => (typeof v === "number" && Number.isFinite(v) ? v : dflt);
+
+/** Never trust the client: clamp every field of an incoming command. */
+const sanitize = (raw: unknown, tick: number): InputCommand | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const seq = finite(r.seq, -1);
+  if (seq < 1 || !Number.isInteger(seq)) return null;
+  const cmd = emptyInput(seq);
+  cmd.moveX = Math.max(-1, Math.min(1, finite(r.moveX)));
+  cmd.moveZ = Math.max(-1, Math.min(1, finite(r.moveZ)));
+  cmd.yaw = Q.wrapAngle(finite(r.yaw));
+  cmd.pitch = Math.max(-1.55, Math.min(1.55, finite(r.pitch)));
+  cmd.buttons = finite(r.buttons) & 0x7f;
+  cmd.slot = r.slot === 1 ? 1 : 0;
+  // Lag compensation window is bounded server-side regardless of what the client claims.
+  if (typeof r.viewTick === "number" && Number.isFinite(r.viewTick)) {
+    cmd.viewTick = Math.max(tick - MAX_REWIND_TICKS, Math.min(tick, r.viewTick));
+  }
+  return cmd;
+};
+
+const q = (v: number, k = 100) => Math.round(v * k) / k;
+
+/** Trim float precision on events (smaller messages). */
+const roundEvent = (e: GameEvent): GameEvent => {
+  if (e.type === "shot") {
+    const r = (v: { x: number; y: number; z: number }, k = 100) => ({ x: q(v.x, k), y: q(v.y, k), z: q(v.z, k) });
+    return { ...e, origin: r(e.origin), impacts: e.impacts.map((i) => ({ ...i, point: r(i.point), normal: r(i.normal, 10) })) };
+  }
+  if (e.type === "damage") return { ...e, from: { x: q(e.from.x), y: q(e.from.y), z: q(e.from.z) } };
+  if (e.type === "spawn") return { ...e, pos: { x: q(e.pos.x), y: q(e.pos.y), z: q(e.pos.z) }, yaw: q(e.yaw, 1000) };
+  return e;
+};

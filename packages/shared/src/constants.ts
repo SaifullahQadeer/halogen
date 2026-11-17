@@ -1,0 +1,100 @@
+/** Simulation runs at a fixed rate on every host (browser and server). */
+export const TICK_RATE = 60;
+export const TICK_DT = 1 / TICK_RATE;
+
+/** Player body (metres). Capsule total height = 2 * (halfHeight + radius). */
+export const PLAYER = {
+  radius: 0.34,
+  standHeight: 1.8,
+  crouchHeight: 1.2,
+  standEye: 1.64,
+  crouchEye: 1.08,
+  maxHealth: 100,
+  /** Seconds after taking damage before health regenerates. */
+  regenDelay: 4.5,
+  regenPerSecond: 28,
+  respawnTime: 3,
+  /** Spawn protection (seconds) — cancelled when the player fires. */
+  spawnProtection: 1.5,
+} as const;
+
+export const MOVE = {
+  walkSpeed: 5.6,
+  sprintSpeed: 7.8,
+  crouchSpeed: 2.9,
+  adsSpeed: 3.6,
+  /** Ground acceleration: ~0.11 s to walk speed — responsive without twitchy starts. */
+  groundAccel: 52,
+  airAccel: 14,
+  friction: 8,
+  gravity: 22,
+  jumpVelocity: 7.6,
+  /** Grace window after leaving ground in which a jump is still allowed. */
+  coyoteTime: 0.1,
+  jumpBuffer: 0.12,
+  slideSpeed: 11.5,
+  slideDuration: 0.75,
+  slideCooldown: 0.9,
+  slideFriction: 2.2,
+  /** Crouch transition speed (fraction of full crouch per second). */
+  crouchRate: 9,
+  maxFallSpeed: 40,
+  stepHeight: 0.45,
+  maxSlopeDeg: 50,
+} as const;
+
+/** Rapier collision groups: (membership << 16) | filter. */
+export const GROUP_MAP = 0x0001;
+export const GROUP_PLAYER = 0x0002;
+export const GROUP_QUERY = 0x0004;
+export const groups = (membership: number, filter: number): number =>
+  ((membership & 0xffff) << 16) | (filter & 0xffff);
+export const COLLIDE_MAP = groups(GROUP_MAP, 0xffff);
+export const COLLIDE_PLAYER = groups(GROUP_PLAYER, GROUP_MAP);
+export const QUERY_MAP_ONLY = groups(GROUP_QUERY, GROUP_MAP);
+
+/**
+ * Hitbox geometry relative to the player's feet, matched to the realistic
+ * 1.80 m operator model (helmeted head, plate-carrier torso).
+ */
+export const HITBOX = {
+  headRadius: 0.165,
+  headOffsetStand: 1.66,
+  headOffsetCrouch: 1.1,
+  bodyRadius: 0.3,
+  bodyBottom: 0.22,
+  bodyTopStand: 1.36,
+  bodyTopCrouch: 0.9,
+} as const;
+
+/** How far back (seconds) the server keeps hitbox history for lag compensation. */
+export const LAG_HISTORY_SECONDS = 1;
+/** Max lag compensation: 400 ms (supports ~250 ms RTT + 100 ms interpolation). */
+export const MAX_REWIND_TICKS = 24;
+
+/** Total combatants (humans + bots) per match. */
+export const MAX_PLAYERS = 12;
+
+export const NET = {
+  /** Server → client schema patch interval (30 Hz). */
+  patchMs: 33,
+  /** Client renders remote players this far behind the newest server tick (~83 ms). */
+  interpTicks: 5,
+  /** Client sends an input packet every tick (with redundancy). */
+  sendEveryTicks: 1,
+  /** Each packet carries the last N commands so a dropped packet loses nothing. */
+  redundancy: 3,
+  /** Server flushes buffered gameplay events every N ticks. */
+  eventFlushTicks: 2,
+  /** Server falls back to a neutral input after this many starved ticks. */
+  starveTicks: 12,
+  /** Intermission between matches (seconds). */
+  intermission: 12,
+  defaultPort: 2567,
+} as const;
+
+/** Team colours [red, blue]. A player's team is carried by their colour (already replicated). */
+export const TEAM_COLORS = [0xe5484d, 0x3b82f6] as const;
+export const TEAM_NAMES = ["Red", "Blue"] as const;
+/** 0 = red, 1 = blue, -1 = not a team colour. */
+export const teamIndex = (color: number): number => (color === TEAM_COLORS[0] ? 0 : color === TEAM_COLORS[1] ? 1 : -1);

@@ -1,0 +1,289 @@
+import * as THREE from "three";
+import { WEAPONS, type WeaponId } from "@halogen/shared";
+import { buildWeapon, type WeaponModel } from "./WeaponModels";
+import { buildHands } from "./Hands";
+
+export interface ViewmodelState {
+  weapon: WeaponId;
+  ads: number;
+  sprinting: boolean;
+  sliding: boolean;
+  speed: number;
+  grounded: boolean;
+  reload: number;
+  draw: number;
+  alive: boolean;
+}
+
+const damp = (a: number, b: number, rate: number, dt: number) => a + (b - a) * (1 - Math.exp(-rate * dt));
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+
+const KICK: Record<WeaponId, { z: number; rot: number }> = {
+  vanta: { z: 0.024, rot: 0.034 },
+  breaker: { z: 0.09, rot: 0.2 },
+  ravager: { z: 0.06, rot: 0.13 },
+  lance: { z: 0.08, rot: 0.16 },
+  sting: { z: 0.035, rot: 0.11 },
+};
+
+const flashTexture = () => {
+  const s = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0, "rgba(255,250,230,1)");
+  g.addColorStop(0.25, "rgba(255,190,90,0.9)");
+  g.addColorStop(1, "rgba(255,120,40,0)");
+  ctx.fillStyle = g;
+  ctx.translate(s / 2, s / 2);
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.lineTo(0, -s / 2);
+    ctx.lineTo(6, 0);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+};
+
+/** First-person weapon + arms rendered in their own scene/camera. */
+export class Viewmodel {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(54, 1, 0.01, 10);
+  private readonly rig = new THREE.Group();
+  private readonly models = new Map<WeaponId, WeaponModel>();
+  private current: WeaponModel | null = null;
+  private currentId: WeaponId | null = null;
+  private readonly flash: THREE.Mesh;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly key: THREE.DirectionalLight;
+  private readonly rim: THREE.DirectionalLight;
+  private readonly flashLight: THREE.PointLight;
+  private flashTime = 0;
+  private bobPhase = 0;
+  private sway = new THREE.Vector2();
+  private sprintT = 0;
+  private adsT = 0;
+  private kickZ = 0;
+  private kickZv = 0;
+  private kickR = 0;
+  private kickRv = 0;
+  private landY = 0;
+  private landV = 0;
+  private sinceShot = 10;
+  private time = 0;
+  private readonly tmp = new THREE.Vector3();
+  hidden = false;
+
+  constructor(env: THREE.Texture | null, _accent?: number) {
+    this.scene.environment = env;
+    this.scene.environmentIntensity = 0.9;
+    // Less flat fill, a stronger warm key and a cool rim: shape on every part.
+    this.hemi = new THREE.HemisphereLight(0xc4d4f5, 0x6a5a48, 0.55);
+    this.scene.add(this.hemi);
+    this.key = new THREE.DirectionalLight(0xfff0dc, 2.9);
+    this.key.position.set(-0.5, 1, 0.6);
+    this.rim = new THREE.DirectionalLight(0xa8d4ff, 0.9);
+    this.rim.position.set(0.8, 0.3, -1);
+    this.scene.add(this.key, this.rim);
+    this.scene.add(this.camera);
+    this.camera.add(this.rig);
+
+    for (const id of Object.keys(WEAPONS) as WeaponId[]) {
+      const m = buildWeapon(id);
+      m.root.add(buildHands(id));
+      m.root.visible = false;
+      this.rig.add(m.root);
+      this.models.set(id, m);
+    }
+
+    this.flash = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.22, 0.22),
+      new THREE.MeshBasicMaterial({ map: flashTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.flash.visible = false;
+    this.flashLight = new THREE.PointLight(0xffb060, 0, 1.6, 2);
+    this.scene.add(this.flashLight);
+  }
+
+  /**
+   * Match the world: `sun` = how much direct sunlight reaches the player
+   * (0 in shadow), `sky` = open sky (low under roofs and in tunnels).
+   */
+  setAmbient(sun: number, sky: number) {
+    this.key.intensity = 2.9 * (0.16 + 0.84 * sun);
+    this.hemi.intensity = 0.55 * (0.4 + 0.6 * sky);
+    this.rim.intensity = 0.9 * (0.45 + 0.55 * sky);
+    this.scene.environmentIntensity = 0.9 * (0.35 + 0.65 * sky);
+  }
+
+  /** Temporarily show every weapon (used to precompile shaders). */
+  showAll(show: boolean) {
+    for (const [id, m] of this.models) m.root.visible = show || id === this.currentId;
+  }
+
+  setAspect(aspect: number) {
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setWeapon(id: WeaponId) {
+    if (id === this.currentId) return;
+    if (this.current) this.current.root.visible = false;
+    const m = this.models.get(id)!;
+    m.root.visible = true;
+    m.muzzleNode.add(this.flash);
+    this.current = m;
+    this.currentId = id;
+  }
+
+  onShot() {
+    if (!this.currentId) return;
+    const k = KICK[this.currentId];
+    const ads = this.adsT;
+    this.kickZv += k.z * 38 * (1 - 0.5 * ads);
+    this.kickRv += k.rot * 30 * (1 - 0.55 * ads);
+    this.flashTime = 0.05;
+    this.flash.rotation.z = Math.random() * Math.PI;
+    const sc = this.currentId === "breaker" ? 1.6 : this.currentId === "ravager" ? 1.4 : this.currentId === "sting" ? 0.8 : 1.1;
+    this.flash.scale.setScalar(sc * (0.8 + Math.random() * 0.4));
+    this.sinceShot = 0;
+  }
+
+  private lastReload = -1;
+
+  onLand(speed: number) {
+    this.landV -= Math.min(1.2, speed / 10) * 0.9;
+  }
+
+  update(dt: number, s: ViewmodelState, mouseDX: number, mouseDY: number, viewBob: boolean) {
+    this.time += dt;
+    this.sinceShot += dt;
+    if (s.weapon !== this.currentId) this.setWeapon(s.weapon);
+    const m = this.current!;
+    const def = WEAPONS[s.weapon];
+    this.adsT = damp(this.adsT, s.ads, 30, dt);
+    const ads = this.adsT * this.adsT * (3 - 2 * this.adsT);
+    this.sprintT = damp(this.sprintT, s.sprinting && s.reload < 0 ? 1 : 0, 9, dt);
+
+    // Movement bob.
+    if (s.grounded && !s.sliding) this.bobPhase += dt * s.speed * 1.3;
+    const bobAmp = Math.min(1.4, s.speed / 6) * (1 - 0.95 * ads) * (viewBob ? 1 : 0.35) * (s.grounded ? 1 : 0.2);
+    const bx = Math.sin(this.bobPhase) * 0.011 * bobAmp;
+    const by = -Math.abs(Math.cos(this.bobPhase)) * 0.009 * bobAmp;
+
+    // Mouse sway (lags behind the view).
+    const swayScale = 1 - 0.92 * ads;
+    this.sway.x = damp(this.sway.x, THREE.MathUtils.clamp(-mouseDX * 0.00022, -0.035, 0.035) * swayScale, 10, dt);
+    this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp(mouseDY * 0.00022, -0.035, 0.035) * swayScale, 10, dt);
+    const breathe = Math.sin(this.time * 1.7) * 0.0022 * (1 - ads);
+
+    // Springs: recoil + landing.
+    const spring = (x: number, v: number, k: number, c: number): [number, number] => {
+      v += (-k * x - c * v) * dt;
+      return [x + v * dt, v];
+    };
+    // Critically damped (c = 2√k): the gun settles after each round without wobbling.
+    [this.kickZ, this.kickZv] = spring(this.kickZ, this.kickZv, 220, 29.7);
+    [this.kickR, this.kickRv] = spring(this.kickR, this.kickRv, 200, 28.3);
+    [this.landY, this.landV] = spring(this.landY, this.landV, 160, 14);
+
+    const r = s.reload >= 0 ? clamp01(s.reload) : -1;
+    // Reload beats: the mag seating and the charge at the end jolt the springs.
+    if (r >= 0 && this.lastReload >= 0) {
+      if (this.lastReload < 0.8 && r >= 0.8) this.kickRv += 2.6;
+      if (this.lastReload < 0.93 && r >= 0.93) {
+        this.kickZv += 0.5;
+        this.kickRv -= 1.6;
+      }
+    }
+    this.lastReload = r;
+    const reloadT = r >= 0 ? Math.sin(Math.PI * clamp01(r * 1.15 - 0.05)) : 0;
+    const drawOff = 1 - easeOut(clamp01(s.draw));
+    const sprint = this.sprintT * (1 - ads);
+
+    const hipX = 0.16,
+      hipY = -0.175,
+      hipZ = -0.42;
+    const px = hipX + (0 - hipX) * ads;
+    const py = hipY + (-m.sightY - hipY) * ads;
+    const pz = hipZ + (m.adsZ - hipZ) * ads;
+    this.rig.position.set(
+      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02,
+      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05,
+      pz + this.kickZ + sprint * 0.03,
+    );
+    this.rig.rotation.set(
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1,
+      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1,
+      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + bx * 2,
+    );
+
+    // Animated parts.
+    if (m.mag) {
+      let off = 0;
+      if (r >= 0) {
+        if (r < 0.12) off = 0;
+        else if (r < 0.42) off = -(((r - 0.12) / 0.3) ** 2) * 0.28;
+        else if (r < 0.55) off = -0.28;
+        else if (r < 0.82) off = -0.28 * (1 - easeOut((r - 0.55) / 0.27));
+      }
+      m.mag.position.y = (m.mag.userData.baseY ??= m.mag.position.y) + off;
+    }
+    const cycle = clamp01(this.sinceShot / Math.max(0.05, def.fireInterval));
+    if (m.pump) {
+      const t = clamp01((cycle - 0.25) / 0.45);
+      m.pump.position.z = (m.pump.userData.baseZ ??= m.pump.position.z) + Math.sin(Math.PI * t) * 0.09;
+    }
+    if (m.bolt) {
+      const t = clamp01((cycle - 0.2) / 0.55);
+      const sweep = Math.sin(Math.PI * t);
+      m.bolt.rotation.z = sweep * 1.1;
+      m.bolt.position.z = (m.bolt.userData.baseZ ??= m.bolt.position.z) + Math.max(0, sweep - 0.4) * 0.12;
+    }
+    if (m.slide) {
+      const t = clamp01(this.sinceShot / 0.09);
+      m.slide.position.z = (m.slide.userData.baseZ ??= m.slide.position.z) + Math.sin(Math.PI * t) * 0.035;
+    }
+
+    // Muzzle flash.
+    this.flashTime -= dt;
+    const flashing = this.flashTime > 0;
+    this.flash.visible = flashing;
+    m.muzzleNode.getWorldPosition(this.tmp);
+    this.flashLight.position.copy(this.tmp);
+    this.flashLight.intensity = flashing ? 2.5 * Math.min(1, this.flashTime / 0.05) : 0;
+
+    const scopedOut = def.scoped && s.ads > 0.92;
+    this.rig.visible = s.alive && !scopedOut && !this.hidden;
+  }
+
+  /** Muzzle position expressed in view (camera) space. */
+  muzzleViewSpace(out: THREE.Vector3): THREE.Vector3 {
+    if (!this.current) return out.set(0.15, -0.1, -0.6);
+    this.camera.updateMatrixWorld();
+    this.current.muzzleNode.getWorldPosition(out);
+    return this.camera.worldToLocal(out);
+  }
+
+  /** Ejection port position in view space (shell casings). */
+  ejectViewSpace(out: THREE.Vector3): THREE.Vector3 {
+    if (!this.current) return out.set(0.18, -0.12, -0.4);
+    this.camera.updateMatrixWorld();
+    out.copy(this.current.ejectPort);
+    this.current.root.localToWorld(out);
+    return this.camera.worldToLocal(out);
+  }
+
+  get weaponId() {
+    return this.currentId;
+  }
+}

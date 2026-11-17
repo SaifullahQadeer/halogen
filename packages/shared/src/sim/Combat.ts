@@ -1,0 +1,165 @@
+import { HITBOX, MOVE, PLAYER } from "../constants";
+import { clamp, hash01, rayVerticalCapsule, raySphere, type Vec3 } from "../math";
+import type { WeaponDef } from "../weapons";
+import type { PhysicsWorld } from "./PhysicsWorld";
+import type { SimPlayer } from "./SimPlayer";
+
+/** Minimal hitbox pose needed for hit tests (current or rewound). */
+export interface HitboxPose {
+  x: number;
+  y: number;
+  z: number;
+  crouch: number;
+  alive: boolean;
+}
+
+/** Ring buffer of hitbox poses per tick, used for lag compensation. */
+export class LagHistory {
+  private readonly frames: { tick: number; poses: Map<string, HitboxPose> }[];
+  constructor(private readonly size: number) {
+    this.frames = Array.from({ length: size }, () => ({ tick: -1, poses: new Map() }));
+  }
+  record(tick: number, players: Iterable<SimPlayer>) {
+    const f = this.frames[tick % this.size];
+    f.tick = tick;
+    f.poses.clear();
+    for (const p of players) {
+      f.poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, crouch: p.crouch, alive: p.alive });
+    }
+  }
+  get(tick: number, id: string): HitboxPose | undefined {
+    const f = this.frames[((tick % this.size) + this.size) % this.size];
+    return f.tick === tick ? f.poses.get(id) : undefined;
+  }
+}
+
+export interface ShotTrace {
+  t: number;
+  point: Vec3;
+  normal: Vec3;
+  victim: SimPlayer | null;
+  headshot: boolean;
+  hit: boolean;
+}
+
+const headC = { x: 0, y: 0, z: 0 };
+
+/** Hit test a ray against one hitbox pose. Returns t and region or null. */
+export const hitTestPose = (
+  pose: HitboxPose,
+  o: Vec3,
+  d: Vec3,
+  maxT: number,
+): { t: number; head: boolean } | null => {
+  // Cheap reject: distance from the ray to the player's centre line.
+  const cy = pose.y + 0.9;
+  const tx = pose.x - o.x,
+    ty = cy - o.y,
+    tz = pose.z - o.z;
+  const along = tx * d.x + ty * d.y + tz * d.z;
+  if (along < -1.5 || along > maxT + 1.5) return null;
+  const px = tx - d.x * along,
+    py = ty - d.y * along,
+    pz = tz - d.z * along;
+  if (px * px + py * py + pz * pz > 2.0 * 2.0) return null;
+
+  const c = pose.crouch;
+  headC.x = pose.x;
+  headC.y = pose.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c;
+  headC.z = pose.z;
+  const ht = raySphere(o, d, headC, HITBOX.headRadius, maxT);
+  const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c;
+  const bt = rayVerticalCapsule(o, d, pose.x, pose.z, pose.y + HITBOX.bodyBottom, pose.y + top, HITBOX.bodyRadius, maxT);
+  if (ht < 0 && bt < 0) return null;
+  if (ht >= 0 && (bt < 0 || ht <= bt + 0.08)) return { t: ht, head: true };
+  return { t: bt, head: false };
+};
+
+/** Trace one bullet: map occlusion first, then every candidate hitbox. */
+export const traceShot = (
+  phys: PhysicsWorld,
+  shooter: SimPlayer,
+  targets: Iterable<SimPlayer>,
+  poseOf: (p: SimPlayer) => HitboxPose,
+  origin: Vec3,
+  dir: Vec3,
+  range: number,
+): ShotTrace => {
+  const mapHit = phys.castRay(origin, dir, range);
+  let bestT = mapHit ? mapHit.toi : range;
+  let victim: SimPlayer | null = null;
+  let head = false;
+  for (const p of targets) {
+    if (p === shooter || !p.alive) continue;
+    const pose = poseOf(p);
+    if (!pose.alive) continue;
+    const r = hitTestPose(pose, origin, dir, bestT);
+    if (r && r.t < bestT) {
+      bestT = r.t;
+      victim = p;
+      head = r.head;
+    }
+  }
+  const point = { x: origin.x + dir.x * bestT, y: origin.y + dir.y * bestT, z: origin.z + dir.z * bestT };
+  const normal = victim
+    ? { x: -dir.x, y: -dir.y, z: -dir.z }
+    : mapHit
+      ? mapHit.normal
+      : { x: -dir.x, y: -dir.y, z: -dir.z };
+  return { t: bestT, point, normal, victim, headshot: head, hit: victim !== null || mapHit !== null };
+};
+
+/** Total cone half-angle for the player's current weapon state. */
+export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
+  // The first round after a pause uses a tighter base cone (tap-firing is accurate).
+  let s = (w.spread.hip + (w.spread.ads - w.spread.hip) * p.ads) * (p.sprayIndex === 0 ? w.spread.firstShot : 1);
+  const speed = Math.hypot(p.vel.x, p.vel.z);
+  const moveFrac = clamp(speed / MOVE.walkSpeed, 0, 1.4);
+  s += w.spread.move * moveFrac * (1 - 0.6 * p.ads);
+  if (!p.grounded) s += w.spread.air;
+  if (p.grounded && p.crouch > 0.5 && !p.sliding) s *= 0.8;
+  s += p.bloom * (1 - 0.5 * p.ads);
+  return Math.min(s, w.spread.max + w.spread.air);
+};
+
+/**
+ * Deterministic pellet direction inside the cone. Uses (seed, shotIndex,
+ * pellet) hashing so the same shot reproduces on any host.
+ */
+export const pelletDirection = (
+  yaw: number,
+  pitch: number,
+  spread: number,
+  seed: number,
+  shotIndex: number,
+  pellet: number,
+  out: Vec3,
+): Vec3 => {
+  const sy = Math.sin(yaw),
+    cy = Math.cos(yaw),
+    sp = Math.sin(pitch),
+    cp = Math.cos(pitch);
+  // forward, right, up basis
+  const fx = -sy * cp,
+    fy = sp,
+    fz = -cy * cp;
+  const rx = cy,
+    rz = -sy;
+  const ux = sy * sp,
+    uy = cp,
+    uz = cy * sp;
+  const a = hash01(seed, shotIndex, pellet * 2) * Math.PI * 2;
+  const r = Math.tan(spread) * Math.sqrt(hash01(seed, shotIndex, pellet * 2 + 1));
+  const ox = Math.cos(a) * r,
+    oy = Math.sin(a) * r;
+  out.x = fx + rx * ox + ux * oy;
+  out.y = fy + uy * oy;
+  out.z = fz + rz * ox + uz * oy;
+  const l = Math.hypot(out.x, out.y, out.z);
+  out.x /= l;
+  out.y /= l;
+  out.z /= l;
+  return out;
+};
+
+export const playerCenter = (p: SimPlayer): Vec3 => ({ x: p.pos.x, y: p.pos.y + PLAYER.standHeight * 0.5, z: p.pos.z });

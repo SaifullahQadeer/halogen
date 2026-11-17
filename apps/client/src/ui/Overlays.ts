@@ -1,0 +1,191 @@
+import { TEAM_NAMES, teamIndex, WEAPONS, type Loadout, type PlayerSnapshot, type WeaponId, type WorldSnapshot } from "@halogen/shared";
+import type { Input } from "../core/Input";
+import type { Settings } from "../core/Settings";
+import { h, hex } from "./dom";
+import { loadoutPicker } from "./LoadoutPicker";
+import { rankPlayers, scoreTable } from "./Scoreboard";
+import { SettingsPanel } from "./SettingsPanel";
+
+export const clickToPlay = (text: string, sub: string, onClick: () => void) =>
+  h("div", { class: "click-to-play", onclick: () => onClick() }, h("div", { class: "cta" }, text), h("div", { class: "muted" }, sub));
+
+export const confirmDialog = (title: string, body: string, confirmLabel: string, onConfirm: () => void, onCancel: () => void) =>
+  h(
+    "div",
+    { class: "overlay" },
+    h(
+      "div",
+      { class: "dialog panel", attrs: { role: "dialog", "aria-modal": "true" } },
+      h("div", { class: "panel-head" }, h("div", null, h("h2", null, title), h("p", null, body))),
+      h(
+        "div",
+        { class: "panel-foot" },
+        h("button", { class: "btn", attrs: { type: "button" }, onclick: () => onCancel() }, "Cancel"),
+        h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => onConfirm() }, confirmLabel),
+      ),
+    ),
+  );
+
+export interface PauseCallbacks {
+  onResume: () => void;
+  onLeave: () => void;
+  onLoadout: (l: Loadout) => void;
+}
+
+/** Pause menu with nested loadout / settings views. */
+export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb: PauseCallbacks) => {
+  const root = h("div", { class: "overlay" });
+  const showMain = () => {
+    root.replaceChildren(
+      h(
+        "div",
+        { class: "dialog panel", attrs: { role: "dialog", "aria-modal": "true", "aria-label": "Pause menu" } },
+        h("div", { class: "panel-head" }, h("div", null, h("h2", null, paused ? "Paused" : "Menu"), h("p", null, paused ? "The match is frozen while this menu is open." : "Online: the match keeps running and you stand still while this menu is open."))),
+        h(
+          "div",
+          { class: "panel-body" },
+          h(
+            "div",
+            { class: "pause-actions" },
+            h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onResume() }, "Resume"),
+            h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showLoadout() }, "Loadout"),
+            h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showSettings() }, "Settings"),
+            h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => confirmLeave() }, "Leave match"),
+          ),
+        ),
+      ),
+    );
+  };
+  const showLoadout = () => {
+    let chosen = { ...settings.data.loadout };
+    root.replaceChildren(
+      h(
+        "div",
+        { class: "dialog wide panel" },
+        h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Loadout"), h("p", null, "Applies on your next respawn."))),
+        h("div", { class: "panel-body" }, loadoutPicker(chosen, (l) => (chosen = l))),
+        h(
+          "div",
+          { class: "panel-foot" },
+          h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showMain() }, "Back"),
+          h(
+            "button",
+            {
+              class: "btn primary",
+              attrs: { type: "button" },
+              onclick: () => {
+                settings.update((d) => (d.loadout = chosen));
+                cb.onLoadout(chosen);
+                showMain();
+              },
+            },
+            "Equip",
+          ),
+        ),
+      ),
+    );
+  };
+  const showSettings = () => {
+    const p = new SettingsPanel(settings, input, () => showMain());
+    p.el.classList.add("dialog", "wide");
+    root.replaceChildren(p.el);
+  };
+  const confirmLeave = () => {
+    root.replaceChildren(
+      confirmDialog("Leave match?", "Your progress in this match will be lost.", "Leave", () => cb.onLeave(), () => showMain()).firstElementChild!,
+    );
+  };
+  showMain();
+  return root;
+};
+
+/** Death overlay with killer info, countdown and quick loadout change. */
+export class DeathScreen {
+  readonly el: HTMLElement;
+  private timer: HTMLElement;
+  private by: HTMLElement;
+
+  constructor() {
+    this.timer = h("b", null, "3");
+    this.by = h("div", { class: "d-by" });
+    this.el = h(
+      "div",
+      { class: "death hidden" },
+      h("div", { class: "d-title" }, "Eliminated"),
+      this.by,
+      h("div", { class: "d-timer" }, "Redeploying in ", this.timer),
+      h("div", { class: "muted", style: "font-size:12px;letter-spacing:.12em;text-transform:uppercase" }, "Esc · change loadout for next life"),
+    );
+  }
+
+  show(killer: PlayerSnapshot | undefined, weapon: WeaponId, headshot: boolean, selfKill: boolean) {
+    this.el.classList.remove("hidden");
+    if (selfKill || !killer) this.by.replaceChildren("You fell out of the arena");
+    else
+      this.by.replaceChildren(
+        "by ",
+        h("b", { style: { color: hex(killer.color) } }, killer.name),
+        ` · ${WEAPONS[weapon].name}${headshot ? " · Headshot" : ""}`,
+      );
+  }
+
+  update(respawnIn: number) {
+    this.timer.textContent = respawnIn.toFixed(1);
+  }
+
+  hide() {
+    this.el.classList.add("hidden");
+  }
+}
+
+export interface ResultsCallbacks {
+  onPlayAgain: () => void;
+  onMenu: () => void;
+  /** Online: the server starts the next match automatically after intermission. */
+  online?: boolean;
+}
+
+/** End-of-match summary. */
+export const resultsScreen = (snap: WorldSnapshot, localId: string, cb: ResultsCallbacks) => {
+  const ranked = rankPlayers(snap.players);
+  const me = snap.players.find((p) => p.id === localId)!;
+  const place = ranked.findIndex((p) => p.id === localId) + 1;
+  const winner = snap.players.find((p) => p.id === snap.winnerId);
+  const team = snap.mode === "tdm" ? teamIndex(me.color) : -1;
+  const winTeam = team >= 0 && winner ? teamIndex(winner.color) : -1;
+  const won = team >= 0 ? winTeam === team : snap.winnerId === localId;
+  const kd = me.deaths > 0 ? (me.kills / me.deaths).toFixed(2) : me.kills.toFixed(2);
+  const acc = me.shotsFired > 0 ? `${Math.round((me.shotsHit / me.shotsFired) * 100)}%` : "—";
+  const stat = (v: string, label: string) => h("div", { class: "r-stat" }, h("b", null, v), h("span", null, label));
+  const suffix = place === 1 ? "st" : place === 2 ? "nd" : place === 3 ? "rd" : "th";
+  return h(
+    "div",
+    { class: "screen results" },
+    h("h1", { class: `r-title${won ? " win" : ""}` }, won ? "Victory" : "Match over"),
+    h("p", { class: "r-sub" }, team >= 0 ? `${winTeam >= 0 ? `${TEAM_NAMES[winTeam]} team wins` : "Draw"} · Red ${snap.teamScores[0]} : ${snap.teamScores[1]} Blue · You placed ${place}${suffix}` : won ? "You topped the board." : winner ? `${winner.name} wins with ${winner.kills} kills · You placed ${place}${suffix}` : `You placed ${place}${suffix}`),
+    h(
+      "div",
+      { class: "r-stats" },
+      stat(`${place}${suffix}`, "Placement"),
+      stat(String(me.kills), "Kills"),
+      stat(String(me.deaths), "Deaths"),
+      stat(kd, "K/D"),
+      stat(acc, "Accuracy"),
+      stat(String(me.headshots), "Headshots"),
+    ),
+    h("div", { class: "panel" }, scoreTable(snap.players, localId)),
+    cb.online
+      ? h(
+          "div",
+          { class: "actions" },
+          h("button", { class: "btn", attrs: { type: "button" }, onclick: () => cb.onMenu() }, "Leave arena"),
+          h("div", { class: "next-match" }, "Next match in ", h("b", { attrs: { "data-countdown": "" } }, "–"), "s"),
+        )
+      : h(
+          "div",
+          { class: "actions" },
+          h("button", { class: "btn", attrs: { type: "button" }, onclick: () => cb.onMenu() }, "Main menu"),
+          h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onPlayAgain() }, "Play again"),
+        ),
+  );
+};

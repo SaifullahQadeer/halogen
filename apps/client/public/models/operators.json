@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "anims": "operator-anims.glb",
+  "animHipsY": -0.01645715720951557,
+  "animFrame": {
+    "parentQuat": [
+      -0.7071068387877039,
+      0,
+      0,
+      0.7071067235853865
+    ],
+    "parentScale": 100,
+    "height": 94.92170241465003
+  },
+  "clips": {},
+  "characters": [
+    {
+      "file": "operator-character.glb",
+      "name": "character",
+      "hipsY": -0.01645715720951557,
+      "frame": {
+        "parentQuat": [
+          -0.7071068387877038,
+          0,
+          0,
+          0.7071067235853865
+        ],
+        "parentScale": 0.9779721565529673,
+        "height": 0.934801453096626
+      }
+    }
+  ]
+}

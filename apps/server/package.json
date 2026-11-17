@@ -1,0 +1,26 @@
+{
+  "name": "@halogen/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "smoke": "tsx scripts/net-test.ts 4 0 6",
+    "nettest": "tsx scripts/net-test.ts",
+    "test:cycle": "tsx scripts/match-cycle-test.ts",
+    "test:reconnect": "tsx scripts/reconnect-test.ts"
+  },
+  "dependencies": {
+    "@colyseus/core": "^0.18.28",
+    "@colyseus/schema": "^5.0.48",
+    "@colyseus/ws-transport": "^0.18.5",
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@halogen/shared": "*"
+  },
+  "devDependencies": {
+    "@colyseus/sdk": "^0.18.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.15"
+  }
+}

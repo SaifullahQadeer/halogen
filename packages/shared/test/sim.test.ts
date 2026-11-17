@@ -1,0 +1,426 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  Btn,
+  BotManager,
+  DEFAULT_MATCH,
+  GameWorld,
+  initPhysics,
+  KILN,
+  DEPOT,
+  MOVE,
+  PLAYER,
+  HITBOX,
+  PLAYER_COLORS,
+  TICK_RATE,
+  WEAPONS,
+  emptyInput,
+  type GameEvent,
+  type InputCommand,
+  type SimPlayer,
+} from "../src";
+
+beforeAll(async () => {
+  await initPhysics();
+});
+
+const newWorld = () => new GameWorld({ ...DEFAULT_MATCH, timeLimit: 0, killLimit: 999 }, 42);
+
+const addHuman = (w: GameWorld, id: string, primary: "vanta" | "breaker" | "lance" = "vanta") =>
+  w.addPlayer({ id, name: id, isBot: false, loadout: { primary, secondary: "sting" }, color: PLAYER_COLORS[0] });
+
+/** Teleport helper (feet position) that also resets kinematic state. */
+const place = (p: SimPlayer, x: number, y: number, z: number, yaw = 0) => {
+  p.pos = { x, y, z };
+  p.vel = { x: 0, y: 0, z: 0 };
+  p.yaw = yaw;
+  p.grounded = false;
+  p.protectedFor = 0;
+  p.drawTimer = 0;
+};
+
+const run = (w: GameWorld, ticks: number, cmds: (tick: number) => Record<string, Partial<InputCommand>>) => {
+  const events: GameEvent[] = [];
+  for (let i = 0; i < ticks; i++) {
+    const m = new Map<string, InputCommand>();
+    const given = cmds(i);
+    for (const p of w.players.values()) {
+      m.set(p.id, { ...emptyInput(i + 1, p.yaw, p.pitch, p.slot), ...(given[p.id] ?? {}) });
+    }
+    events.push(...w.step(m));
+  }
+  return events;
+};
+
+describe("map & physics", () => {
+  it("every spawn is above ground and has standing room", () => {
+    const w = newWorld();
+    for (const s of KILN.spawns) {
+      const g = w.physics.groundBelow({ x: s.pos.x, y: s.pos.y + 0.5, z: s.pos.z }, 2);
+      expect(g, `ground under spawn ${JSON.stringify(s.pos)}`).not.toBeNull();
+      expect(Math.abs((g ?? 0) - s.pos.y)).toBeLessThan(0.05);
+      expect(w.physics.canStand(s.pos), `room at spawn ${JSON.stringify(s.pos)}`).toBe(true);
+    }
+  });
+
+  it("rays are blocked by the Crucible platform", () => {
+    const w = newWorld();
+    expect(w.physics.lineClear({ x: -10, y: 1.5, z: 0 }, { x: 10, y: 1.5, z: 0 })).toBe(false);
+    expect(w.physics.lineClear({ x: -10, y: 8, z: 20 }, { x: 10, y: 8, z: 20 })).toBe(true);
+  });
+});
+
+describe("movement", () => {
+  it("accelerates to walk speed on flat ground and stops quickly", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -18, 0.05, 20, 0);
+    run(w, 10, () => ({}));
+    run(w, 40, () => ({ a: { moveZ: 1 } }));
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    expect(speed).toBeGreaterThan(MOVE.walkSpeed * 0.93);
+    expect(speed).toBeLessThan(MOVE.walkSpeed * 1.05);
+    run(w, 20, () => ({ a: {} }));
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeLessThan(0.05);
+  });
+
+  it("sprint is faster than walking", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -18, 0.05, 20, 0);
+    run(w, 10, () => ({}));
+    run(w, 60, () => ({ a: { moveZ: 1, buttons: Btn.Sprint } }));
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeGreaterThan(MOVE.sprintSpeed * 0.92);
+  });
+
+  it("jumps to roughly 1.3 m and lands", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -18, 0.05, 20);
+    run(w, 15, () => ({}));
+    expect(p.grounded).toBe(true);
+    const base = p.pos.y;
+    let peak = base;
+    const ev: GameEvent[] = [];
+    for (let i = 0; i < 70; i++) {
+      ev.push(...run(w, 1, () => ({ a: { buttons: i < 2 ? Btn.Jump : 0 } })));
+      peak = Math.max(peak, p.pos.y);
+    }
+    expect(peak - base).toBeGreaterThan(1.15);
+    expect(peak - base).toBeLessThan(1.5);
+    expect(p.grounded).toBe(true);
+    expect(ev.some((e) => e.type === "jump")).toBe(true);
+  });
+
+  it("is blocked by walls", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    // West face of the Crucible is x = -6; walk +x into it.
+    place(p, -9, 0.05, -2, -Math.PI / 2);
+    run(w, 120, () => ({ a: { moveZ: 1, yaw: -Math.PI / 2 } }));
+    expect(p.pos.x).toBeLessThan(-6 - PLAYER.radius + 0.05);
+    expect(p.pos.x).toBeGreaterThan(-6.6);
+  });
+
+  it("climbs the north ramp onto the Crucible", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, 0, 0.05, -19, Math.PI); // yaw π faces +z
+    run(w, 5, () => ({}));
+    run(w, 240, () => ({ a: { moveZ: 1, yaw: Math.PI } }));
+    expect(p.pos.y).toBeGreaterThan(2.9);
+    expect(p.pos.z).toBeGreaterThan(-6);
+  });
+
+  it("crouching lowers the eye and slows movement", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -18, 0.05, 20);
+    run(w, 10, () => ({}));
+    run(w, 60, () => ({ a: { moveZ: 1, buttons: Btn.Crouch } }));
+    expect(p.crouch).toBe(1);
+    expect(p.eyeHeight()).toBeCloseTo(PLAYER.crouchEye, 2);
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeLessThan(3.2);
+  });
+
+  it("slides when crouching out of a sprint", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -17, 0.05, -7, Math.PI); // yaw π → forward +z
+    run(w, 5, () => ({}));
+    run(w, 40, () => ({ a: { moveZ: 1, buttons: Btn.Sprint, yaw: Math.PI } }));
+    const ev = run(w, 3, () => ({ a: { moveZ: 1, buttons: Btn.Sprint | Btn.Crouch, yaw: Math.PI } }));
+    expect(ev.some((e) => e.type === "slide")).toBe(true);
+    expect(p.sliding).toBe(true);
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeGreaterThan(10);
+  });
+});
+
+describe("combat", () => {
+  const duel = (shooterWeapon: "vanta" | "breaker" | "lance" = "vanta") => {
+    const w = newWorld();
+    const a = addHuman(w, "a", shooterWeapon);
+    const b = addHuman(w, "b");
+    // Open ground south-west; a looks down -z at b.
+    place(a, -20, 0.05, 24, 0);
+    place(b, -20, 0.05, 14, 0);
+    run(w, 10, () => ({}));
+    a.protectedFor = b.protectedFor = 0;
+    a.drawTimer = b.drawTimer = 0;
+    return { w, a, b };
+  };
+
+  it("hitscan body shot deals weapon damage", () => {
+    const { w, a, b } = duel();
+    // Aim at chest: eye 1.62 → chest 1.0 over 10 m.
+    const pitch = Math.atan2(1.0 - PLAYER.standEye, 10);
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire, pitch, yaw: 0 } }));
+    const dmg = ev.find((e) => e.type === "damage");
+    expect(dmg).toBeDefined();
+    if (dmg?.type !== "damage") return;
+    expect(dmg.victim).toBe("b");
+    expect(dmg.headshot).toBe(false);
+    expect(dmg.amount).toBe(WEAPONS.vanta.damage);
+    expect(b.health).toBe(100 - WEAPONS.vanta.damage);
+  });
+
+  it("headshots apply the head multiplier", () => {
+    const { w, a } = duel();
+    a.ads = 1;
+    const pitch = Math.atan2(HITBOX.headOffsetStand - PLAYER.standEye, 10);
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire | Btn.Ads, pitch, yaw: 0 } }));
+    const dmg = ev.find((e) => e.type === "damage");
+    expect(dmg?.type === "damage" && dmg.headshot).toBe(true);
+    if (dmg?.type === "damage") expect(dmg.amount).toBe(Math.round(WEAPONS.vanta.damage * WEAPONS.vanta.headMultiplier));
+  });
+
+  it("walls stop bullets", () => {
+    const w = newWorld();
+    const a = addHuman(w, "a");
+    const b = addHuman(w, "b");
+    // Crucible between them along x.
+    place(a, -10, 0.05, 0, -Math.PI / 2);
+    place(b, 10, 0.05, 0);
+    run(w, 10, () => ({}));
+    a.protectedFor = b.protectedFor = 0;
+    a.drawTimer = 0;
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire, yaw: -Math.PI / 2, pitch: -0.05 } }));
+    expect(ev.find((e) => e.type === "shot")).toBeDefined();
+    expect(ev.find((e) => e.type === "damage")).toBeUndefined();
+  });
+
+  it("kills, credits the killer and respawns the victim", () => {
+    const { w, a, b } = duel("lance");
+    const pitch = Math.atan2(HITBOX.headOffsetStand - PLAYER.standEye, 10);
+    a.ads = 1;
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire | Btn.Ads, pitch, yaw: 0 } }));
+    const kill = ev.find((e) => e.type === "kill");
+    expect(kill?.type === "kill" && kill.killer === "a" && kill.headshot).toBe(true);
+    expect(b.alive).toBe(false);
+    expect(a.kills).toBe(1);
+    expect(b.deaths).toBe(1);
+    const later = run(w, Math.ceil(PLAYER.respawnTime * TICK_RATE) + 2, () => ({}));
+    expect(later.some((e) => e.type === "spawn" && e.player === "b")).toBe(true);
+    expect(b.alive).toBe(true);
+    expect(b.health).toBe(PLAYER.maxHealth);
+  });
+
+  it("automatic fire empties the magazine then reloads", () => {
+    const { w, a } = duel();
+    const ticks = Math.ceil(WEAPONS.vanta.magSize * WEAPONS.vanta.fireInterval * TICK_RATE) + 10;
+    const ev = run(w, ticks, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0 } }));
+    expect(ev.filter((e) => e.type === "shot").length).toBe(WEAPONS.vanta.magSize);
+    expect(ev.some((e) => e.type === "reload")).toBe(true);
+    run(w, Math.ceil(WEAPONS.vanta.reloadTime * TICK_RATE) + 2, () => ({}));
+    expect(a.weapons[0].ammo).toBe(WEAPONS.vanta.magSize);
+  });
+
+  it("fire selector cycles auto → burst → semi and each mode fires correctly", () => {
+    const { w, a } = duel();
+    const shots = (ev: GameEvent[]) => ev.filter((e) => e.type === "shot").length;
+    const hold = () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.4 } });
+    // Auto: holding fires continuously.
+    expect(shots(run(w, 30, hold))).toBeGreaterThan(4);
+    run(w, 40, () => ({}));
+    // Switch to burst: one pull (held) fires exactly three rounds.
+    const sw = run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.FireMode : 0 } }));
+    expect(sw.find((e) => e.type === "firemode")).toMatchObject({ mode: "burst" });
+    expect(shots(run(w, 40, hold))).toBe(3);
+    run(w, 40, () => ({}));
+    // Semi: one pull, one round, however long it is held.
+    run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.FireMode : 0 } }));
+    expect(a.weapons[0].mode).toBe(2);
+    expect(shots(run(w, 40, hold))).toBe(1);
+    // Wraps back to auto.
+    run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.FireMode : 0 } }));
+    expect(a.weapons[0].mode).toBe(0);
+  });
+
+  it("full-auto cadence is perfectly even (whole-tick fire intervals)", () => {
+    const { w } = duel();
+    const shotTicks: number[] = [];
+    for (let t = 0; t < 90; t++) {
+      const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.4 } }));
+      if (ev.some((e) => e.type === "shot")) shotTicks.push(t);
+    }
+    const gaps = shotTicks.slice(1).map((t, i) => t - shotTicks[i]);
+    expect(gaps.length).toBeGreaterThan(10);
+    expect(new Set(gaps)).toEqual(new Set([Math.round(WEAPONS.vanta.fireInterval * TICK_RATE)]));
+  });
+
+  it("recoil follows the weapon's pattern and the first round after a pause is tighter", () => {
+    const { w, a } = duel();
+    const spray = () => {
+      run(w, 40, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.4 } }));
+      return a.recoilYaw;
+    };
+    const first = spray();
+    run(w, 120, () => ({})); // full recovery, spray resets
+    expect(Math.abs(a.recoilYaw)).toBeLessThan(1e-3);
+    expect(a.sprayIndex).toBe(0);
+    a.weapons[0].ammo = WEAPONS.vanta.magSize;
+    const second = spray();
+    // Same pattern both times (only a small random part differs).
+    expect(Math.abs(first - second)).toBeLessThan(WEAPONS.vanta.recoil.yaw * 1.5);
+    // Sustained fire settles: the climb stays well under the cap.
+    expect(a.recoilPitch).toBeLessThan(WEAPONS.vanta.recoil.max * 0.8);
+  });
+
+  it("switching weapons enforces draw time", () => {
+    const { w, a } = duel();
+    run(w, 1, () => ({ a: { slot: 1 } }));
+    expect(a.slot).toBe(1);
+    const early = run(w, 3, (t) => ({ a: { slot: 1, buttons: t === 1 ? Btn.Fire : 0, yaw: Math.PI } }));
+    expect(early.some((e) => e.type === "shot")).toBe(false);
+    run(w, Math.ceil(WEAPONS.sting.drawTime * TICK_RATE), () => ({ a: { slot: 1 } }));
+    const ev = run(w, 2, (t) => ({ a: { slot: 1, buttons: t === 0 ? Btn.Fire : 0, yaw: Math.PI } }));
+    expect(ev.filter((e) => e.type === "shot").length).toBe(1);
+  });
+
+  it("regenerates health after the regen delay", () => {
+    const { w, b } = duel();
+    b.health = 40;
+    b.lastDamageAt = w.time;
+    run(w, Math.ceil((PLAYER.regenDelay + 3) * TICK_RATE), () => ({}));
+    expect(b.health).toBe(PLAYER.maxHealth);
+  });
+
+  it("lag compensation rewinds hitboxes to the viewed tick", () => {
+    const { w, a, b } = duel();
+    a.ads = 1;
+    const viewTick = w.tick;
+    // Move b out of the line of fire, then shoot where b *was*.
+    const pitch = Math.atan2(1.0 - PLAYER.standEye, 10);
+    run(w, 20, () => ({ a: { buttons: Btn.Ads }, b: { moveX: 1, yaw: 0 } }));
+    expect(Math.abs(b.pos.x - -20)).toBeGreaterThan(0.8);
+    const miss = run(w, 1, () => ({ a: { buttons: Btn.Fire | Btn.Ads, pitch, yaw: 0 } }));
+    expect(miss.find((e) => e.type === "damage")).toBeUndefined();
+    run(w, 1, () => ({ a: { buttons: Btn.Ads } }));
+    a.cooldown = 0;
+    const hit = run(w, 1, () => ({ a: { buttons: Btn.Fire | Btn.Ads, pitch, yaw: 0, viewTick } }));
+    expect(hit.find((e) => e.type === "damage")).toBeDefined();
+  });
+});
+
+describe("bots", () => {
+  it("nav graph covers ground, ramps and roofs", () => {
+    const w = newWorld();
+    const bots = new BotManager(w, "normal");
+    const nav = bots.nav;
+    expect(nav.nodes.length).toBeGreaterThan(400);
+    const ground = nav.nearest({ x: -30, y: 0, z: -28 });
+    const crucible = nav.nearest({ x: 2, y: 3, z: 2 });
+    const roof = nav.nearest({ x: 34, y: 3, z: -5 });
+    expect(nav.nodes[crucible].y).toBeGreaterThan(2.9);
+    expect(nav.nodes[roof].y).toBeGreaterThan(2.9);
+    expect(nav.path(ground, crucible).length).toBeGreaterThan(3);
+    expect(nav.path(ground, roof).length).toBeGreaterThan(3);
+  });
+
+  it("DEPOT: spawns have standing room, nav connects both yards, bots fight", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mapId: DEPOT.id, timeLimit: 0, killLimit: 999, botDifficulty: "hard" }, 11);
+    for (const s of DEPOT.spawns) {
+      const g = w.physics.groundBelow({ x: s.pos.x, y: s.pos.y + 0.5, z: s.pos.z }, 2);
+      expect(g, `ground under spawn ${JSON.stringify(s.pos)}`).not.toBeNull();
+      expect(w.physics.canStand(s.pos), `room at spawn ${JSON.stringify(s.pos)}`).toBe(true);
+    }
+    const bots = new BotManager(w, "hard", 5);
+    const nav = bots.nav;
+    expect(nav.nodes.length).toBeGreaterThan(500);
+    const a = nav.nearest({ x: -44, y: 0, z: 0 });
+    const b = nav.nearest({ x: 44, y: 0, z: 0 });
+    expect(nav.path(a, b).length).toBeGreaterThan(10);
+    // North lane, south route and the warehouse passages are all reachable.
+    for (const p of [{ x: -26, y: 0, z: 27 }, { x: -20, y: 0, z: -27 }, { x: -23.5, y: 0, z: 16.5 }, { x: -27.5, y: 0, z: -16.5 }]) {
+      expect(nav.path(a, nav.nearest(p)).length, `path to ${JSON.stringify(p)}`).toBeGreaterThan(2);
+    }
+    for (let i = 0; i < 6; i++) bots.addBot(PLAYER_COLORS[i + 1]);
+    let kills = 0;
+    for (let t = 0; t < TICK_RATE * 90; t++) {
+      const ev = w.step(bots.think());
+      bots.observe(ev);
+      kills += ev.filter((e) => e.type === "kill").length;
+    }
+    for (const p of w.players.values()) {
+      expect(Math.abs(p.pos.x)).toBeLessThan(DEPOT.halfSize + 1);
+      expect(p.pos.y).toBeGreaterThan(-1);
+    }
+    expect(kills).toBeGreaterThan(2);
+  });
+
+  it("a bot match produces kills and keeps everyone in bounds", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, timeLimit: 0, killLimit: 999, botDifficulty: "hard" }, 7);
+    const bots = new BotManager(w, "hard", 99);
+    for (let i = 0; i < 6; i++) bots.addBot(PLAYER_COLORS[i + 1]);
+    let kills = 0;
+    let shots = 0;
+    for (let t = 0; t < TICK_RATE * 90; t++) {
+      const ev = w.step(bots.think());
+      bots.observe(ev);
+      for (const e of ev) {
+        if (e.type === "kill") kills++;
+        if (e.type === "shot") shots++;
+      }
+    }
+    for (const p of w.players.values()) {
+      expect(Number.isFinite(p.pos.x + p.pos.y + p.pos.z)).toBe(true);
+      expect(p.pos.y).toBeGreaterThan(-1);
+      expect(Math.abs(p.pos.x)).toBeLessThan(41);
+      expect(Math.abs(p.pos.z)).toBeLessThan(41);
+    }
+    expect(shots).toBeGreaterThan(20);
+    expect(kills).toBeGreaterThan(2);
+  });
+});
+
+describe("team deathmatch", () => {
+  it("balances teams, blocks friendly fire and ends on the team kill total", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "tdm", timeLimit: 0, killLimit: 2 }, 5);
+    const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => addHuman(w, id));
+    // Joined alternately: a, c red; b, d blue.
+    expect([a, b, c, d].map((p) => w.teamOf(p))).toEqual([0, 1, 0, 1]);
+    for (const p of [a, b, c, d]) p.protectedFor = 0;
+    w.applyDamage(a, c, 500, false);
+    expect(c.alive).toBe(true); // same team: no damage
+    w.applyDamage(a, b, 500, false);
+    expect(b.alive).toBe(false);
+    expect(w.teamKills).toEqual([1, 0]);
+    expect(w.phase).toBe("live");
+    w.applyDamage(c, d, 500, false);
+    expect(w.teamKills).toEqual([2, 0]);
+    expect(w.phase).toBe("ended");
+    const snap = w.snapshot();
+    expect(snap.mode).toBe("tdm");
+    expect(snap.teamScores).toEqual([2, 0]);
+    expect(w.teamOf(w.players.get(snap.winnerId!)!)).toBe(0);
+  });
+
+  it("free-for-all keeps every colour and allows all damage", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 99 }, 5);
+    const a = addHuman(w, "a");
+    const b = addHuman(w, "b");
+    a.protectedFor = b.protectedFor = 0;
+    expect(a.color).toBe(PLAYER_COLORS[0]);
+    w.applyDamage(a, b, 500, false);
+    expect(b.alive).toBe(false);
+  });
+});

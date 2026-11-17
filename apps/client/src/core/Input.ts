@@ -1,0 +1,188 @@
+import type { Action, Settings } from "./Settings";
+
+/**
+ * Keyboard + mouse input with rebindable actions and per-tick press
+ * latching (a click shorter than one 60 Hz tick is never lost).
+ */
+export class Input {
+  private down = new Set<string>();
+  private latched = new Set<string>();
+  private codeToActions = new Map<string, Action[]>();
+  mouseDX = 0;
+  mouseDY = 0;
+  wheel = 0;
+  locked = false;
+  enabled = false;
+  private lockTarget: HTMLElement;
+  private lockListeners = new Set<(locked: boolean) => void>();
+  private pressListeners = new Set<(action: Action) => void>();
+  /** When set, the next key/mouse press is captured for rebinding. */
+  captureNext: ((code: string) => void) | null = null;
+  /** Dev-only: accept mouse input without pointer lock (automated testing). */
+  bypassLock = false;
+
+  constructor(
+    private readonly settings: Settings,
+    target: HTMLElement,
+  ) {
+    this.lockTarget = target;
+    this.rebuild();
+    settings.onChange(() => this.rebuild());
+
+    window.addEventListener("keydown", this.onKeyDown, { capture: true });
+    window.addEventListener("keyup", this.onKeyUp, { capture: true });
+    window.addEventListener("mousedown", this.onMouseDown);
+    window.addEventListener("mouseup", this.onMouseUp);
+    window.addEventListener("mousemove", this.onMouseMove);
+    window.addEventListener("wheel", this.onWheel, { passive: false });
+    window.addEventListener("blur", () => this.releaseAll());
+    window.addEventListener("contextmenu", (e) => {
+      if (this.enabled || this.captureNext) e.preventDefault();
+    });
+    document.addEventListener("pointerlockchange", () => {
+      this.locked = document.pointerLockElement === this.lockTarget;
+      if (!this.locked) this.releaseAll();
+      for (const l of this.lockListeners) l(this.locked);
+    });
+  }
+
+  private rebuild() {
+    this.codeToActions.clear();
+    for (const [action, code] of Object.entries(this.settings.data.bindings) as [Action, string][]) {
+      if (!code) continue;
+      const list = this.codeToActions.get(code) ?? [];
+      list.push(action);
+      this.codeToActions.set(code, list);
+    }
+  }
+
+  onLockChange(l: (locked: boolean) => void) {
+    this.lockListeners.add(l);
+    return () => this.lockListeners.delete(l);
+  }
+
+  onPress(l: (action: Action) => void) {
+    this.pressListeners.add(l);
+    return () => this.pressListeners.delete(l);
+  }
+
+  async requestLock(): Promise<boolean> {
+    if (this.locked) return true;
+    try {
+      // Raw (unaccelerated) mouse input where supported.
+      await (this.lockTarget.requestPointerLock as (o?: unknown) => Promise<void> | void).call(this.lockTarget, {
+        unadjustedMovement: true,
+      });
+    } catch {
+      try {
+        await this.lockTarget.requestPointerLock();
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  exitLock() {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  isDown(a: Action): boolean {
+    const code = this.settings.data.bindings[a];
+    return !!code && this.down.has(code);
+  }
+
+  /** Down now, or pressed at any point since the last `endTick()`. */
+  isActive(a: Action): boolean {
+    const code = this.settings.data.bindings[a];
+    return !!code && (this.down.has(code) || this.latched.has(code));
+  }
+
+  endTick() {
+    this.latched.clear();
+  }
+
+  consumeMouse(): [number, number] {
+    const r: [number, number] = [this.mouseDX, this.mouseDY];
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    return r;
+  }
+
+  consumeWheel(): number {
+    const w = this.wheel;
+    this.wheel = 0;
+    return w;
+  }
+
+  releaseAll() {
+    this.down.clear();
+    this.latched.clear();
+    this.mouseDX = this.mouseDY = 0;
+  }
+
+  private press(code: string, e: Event) {
+    if (this.captureNext) {
+      e.preventDefault();
+      e.stopPropagation();
+      const cb = this.captureNext;
+      this.captureNext = null;
+      cb(code);
+      return;
+    }
+    if (!this.enabled) return;
+    const actions = this.codeToActions.get(code);
+    if (!this.down.has(code)) {
+      this.latched.add(code);
+      if (actions) for (const a of actions) for (const l of this.pressListeners) l(a);
+    }
+    this.down.add(code);
+    if (actions && (this.locked || this.bypassLock)) e.preventDefault();
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat && !this.captureNext) {
+      if (this.enabled && this.codeToActions.has(e.code)) e.preventDefault();
+      return;
+    }
+    if (this.captureNext && e.code === "Escape") {
+      e.preventDefault();
+      const cb = this.captureNext;
+      this.captureNext = null;
+      cb("");
+      return;
+    }
+    // Tab must never move browser focus during play.
+    if (this.enabled && e.code === "Tab") e.preventDefault();
+    this.press(e.code, e);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.down.delete(e.code);
+    if (this.enabled && this.codeToActions.has(e.code)) e.preventDefault();
+  };
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (!this.captureNext && !this.locked && !this.bypassLock) return;
+    this.press(`Mouse${e.button}`, e);
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    this.down.delete(`Mouse${e.button}`);
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    if (!(this.locked || this.bypassLock) || !this.enabled) return;
+    // Guard against rare browser spikes on pointer-lock transitions.
+    const dx = Math.max(-500, Math.min(500, e.movementX));
+    const dy = Math.max(-500, Math.min(500, e.movementY));
+    this.mouseDX += dx;
+    this.mouseDY += dy;
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (!this.locked || !this.enabled) return;
+    e.preventDefault();
+    this.wheel += Math.sign(e.deltaY);
+  };
+}

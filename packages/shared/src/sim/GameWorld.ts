@@ -1,0 +1,620 @@
+import { LAG_HISTORY_SECONDS, MAX_REWIND_TICKS, PLAYER, TICK_DT, TICK_RATE, TEAM_COLORS, teamIndex } from "../constants";
+import { getMap } from "../maps";
+import type { MapDef } from "../maps/types";
+import { distance, Rng, vec3, type Vec3 } from "../math";
+import {
+  Btn,
+  type GameEvent,
+  type ImpactInfo,
+  type InputCommand,
+  type MatchPhase,
+  type MatchSettings,
+  type PlayerSnapshot,
+  type WorldSnapshot,
+} from "../protocol";
+import { falloffScale, isValidLoadout, WEAPONS, type Loadout, type WeaponSlot, type FireMode } from "../weapons";
+import { currentSpread, LagHistory, pelletDirection, traceShot, type HitboxPose } from "./Combat";
+import { simulateMovement, syncCollider } from "./Movement";
+import { PhysicsWorld } from "./PhysicsWorld";
+import { SimPlayer } from "./SimPlayer";
+
+export interface AddPlayerOptions {
+  id: string;
+  name: string;
+  isBot: boolean;
+  loadout: Loadout;
+  color: number;
+}
+
+const SCORE_KILL = 100;
+const SCORE_HEADSHOT_BONUS = 25;
+const SCORE_ASSIST = 50;
+const ASSIST_MIN_DAMAGE = 35;
+const ASSIST_WINDOW = 10;
+
+/**
+ * Authoritative match simulation. Host-agnostic: the browser runs it for
+ * single-player and the Colyseus room runs the very same class online.
+ */
+export class GameWorld {
+  readonly map: MapDef;
+  readonly physics: PhysicsWorld;
+  readonly players = new Map<string, SimPlayer>();
+  readonly history = new LagHistory(LAG_HISTORY_SECONDS * TICK_RATE);
+  tick = 0;
+  time = 0;
+  phase: MatchPhase = "live";
+  timeLeft: number;
+  winnerId: string | null = null;
+  /** Team kill totals [red, blue] (team modes). */
+  teamKills: [number, number] = [0, 0];
+  private events: GameEvent[] = [];
+  private readonly rng: Rng;
+  private seedCounter = 1;
+  private readonly eyeTmp = vec3();
+  private readonly dirTmp = vec3();
+
+  readonly settings: MatchSettings;
+
+  constructor(settings: MatchSettings, seed = 1) {
+    this.settings = { ...settings };
+    this.map = getMap(settings.mapId);
+    this.physics = new PhysicsWorld(this.map);
+    this.rng = new Rng(seed);
+    this.timeLeft = settings.timeLimit;
+  }
+
+  // ── Roster ──────────────────────────────────────────────────────────
+  addPlayer(o: AddPlayerOptions): SimPlayer {
+    if (this.players.has(o.id)) throw new Error(`Duplicate player id ${o.id}`);
+    const loadout = isValidLoadout(o.loadout) ? o.loadout : { primary: "vanta" as const, secondary: "sting" as const };
+    const collider = this.physics.createPlayerCollider();
+    // Team modes: join the smaller team unless the caller already chose a team colour.
+    let color = o.color;
+    if (this.settings.mode === "tdm" && teamIndex(color) < 0) {
+      const n = [0, 0];
+      for (const q of this.players.values()) {
+        const t = teamIndex(q.color);
+        if (t >= 0) n[t]++;
+      }
+      color = TEAM_COLORS[n[0] <= n[1] ? 0 : 1];
+    }
+    const p = new SimPlayer(o.id, o.name, color, o.isBot, loadout, collider, this.seedCounter++ * 7919);
+    this.players.set(p.id, p);
+    this.spawn(p);
+    return p;
+  }
+
+  /** Team index (0 red, 1 blue) in team modes, -1 otherwise. */
+  teamOf(p: SimPlayer): number {
+    return this.settings.mode === "tdm" ? teamIndex(p.color) : -1;
+  }
+
+  sameTeam(a: SimPlayer, b: SimPlayer): boolean {
+    const t = this.teamOf(a);
+    return a !== b && t >= 0 && t === this.teamOf(b);
+  }
+
+  removePlayer(id: string) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.physics.removeCollider(p.collider);
+    this.players.delete(id);
+  }
+
+  /** Loadout changes apply on next spawn (immediately if dead). */
+  requestLoadout(id: string, loadout: Loadout) {
+    const p = this.players.get(id);
+    if (!p || !isValidLoadout(loadout)) return;
+    p.pendingLoadout = { ...loadout };
+  }
+
+  // ── Tick ────────────────────────────────────────────────────────────
+  /**
+   * Advance one fixed tick. Every command simulates exactly one tick of its
+   * player (the usercmd model), which is what lets clients predict exactly:
+   *  - no command for a player → that player is held this tick (timers run);
+   *  - an array of commands → several ticks for that player (server catch-up).
+   */
+  step(inputs: ReadonlyMap<string, InputCommand | readonly InputCommand[]>): GameEvent[] {
+    this.tick++;
+    this.time += TICK_DT;
+    const dt = TICK_DT;
+
+    if (this.phase === "live" && this.settings.timeLimit > 0) {
+      this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0) this.endMatch(this.leader());
+    }
+
+    // 1) Movement for everyone (extra catch-up commands also fire weapons in order).
+    const active = new Map<SimPlayer, { cmd: InputCommand; pressed: number }>();
+    for (const p of this.players.values()) {
+      const raw = inputs.get(p.id);
+      const cmds: readonly InputCommand[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw as InputCommand];
+      if (!p.alive) {
+        const last = cmds[cmds.length - 1];
+        if (last) {
+          p.yaw = last.yaw;
+          p.pitch = last.pitch;
+          p.lastInput = last;
+          p.lastInputSeq = last.seq;
+          p.prevButtons = last.buttons;
+        }
+        p.respawnTimer -= dt;
+        if (p.respawnTimer <= 0 && this.phase === "live") this.spawn(p);
+        continue;
+      }
+      for (let i = 0; i < cmds.length; i++) {
+        const cmd = cmds[i];
+        const pressed = cmd.buttons & ~p.prevButtons;
+        p.lastInput = cmd;
+        p.lastInputSeq = cmd.seq;
+        this.movePlayer(p, cmd, pressed, dt);
+        if (i < cmds.length - 1) {
+          this.updateWeapons(p, cmd, pressed, dt);
+          p.prevButtons = cmd.buttons;
+        } else {
+          active.set(p, { cmd, pressed });
+        }
+      }
+      if (p.pos.y < -20) this.kill(p, null, p.weapons[p.slot].id, false);
+    }
+
+    // 2) Record hitboxes for lag compensation.
+    this.history.record(this.tick, this.players.values());
+
+    // 3) Weapons & combat.
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      const a = active.get(p);
+      if (a) {
+        this.updateWeapons(p, a.cmd, a.pressed, dt);
+        p.prevButtons = a.cmd.buttons;
+      }
+      this.updateVitals(p, dt);
+    }
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  private emit(e: GameEvent) {
+    this.events.push(e);
+  }
+
+  private movePlayer(p: SimPlayer, cmd: InputCommand, pressed: number, dt: number) {
+    simulateMovement(p, cmd, pressed, dt, this.physics, (e, v) => {
+      if (e === "land") this.emit({ type: "land", player: p.id, speed: v ?? 0 });
+      else this.emit({ type: e, player: p.id });
+    });
+  }
+
+  /**
+   * Client-side prediction: advance a single player by one tick with exactly
+   * the server's movement + weapon rules, without touching match time.
+   * Events (shots, reloads, jumps) are returned when `emit` is true and
+   * discarded during reconciliation replays.
+   */
+  predictTick(id: string, cmd: InputCommand, emit: boolean): GameEvent[] {
+    const p = this.players.get(id);
+    if (!p || !p.alive) return [];
+    const start = this.events.length;
+    const pressed = cmd.buttons & ~p.prevButtons;
+    p.lastInput = cmd;
+    p.lastInputSeq = cmd.seq;
+    this.movePlayer(p, cmd, pressed, TICK_DT);
+    this.updateWeapons(p, cmd, pressed, TICK_DT);
+    p.protectedFor = Math.max(0, p.protectedFor - TICK_DT);
+    p.prevButtons = cmd.buttons;
+    const out = this.events.splice(start);
+    return emit ? out : [];
+  }
+
+  /** Begin a fresh match in place (online intermission → next round). */
+  restartMatch() {
+    this.phase = "live";
+    this.winnerId = null;
+    this.teamKills = [0, 0];
+    this.timeLeft = this.settings.timeLimit;
+    for (const p of this.players.values()) {
+      p.kills = p.deaths = p.assists = p.score = p.streak = 0;
+      p.shotsFired = p.shotsHit = p.headshots = 0;
+    }
+    for (const p of this.players.values()) this.spawn(p);
+    this.emit({ type: "match", phase: "live", winnerId: null });
+  }
+
+  // ── Weapons ─────────────────────────────────────────────────────────
+  private updateWeapons(p: SimPlayer, cmd: InputCommand, pressed: number, dt: number) {
+    // Switching.
+    const reqSlot = (cmd.slot === 1 ? 1 : 0) as WeaponSlot;
+    if (reqSlot !== p.slot) {
+      p.slot = reqSlot;
+      p.drawTimer = p.weapon.drawTime;
+      p.reloadTimer = -1;
+      p.bloom = 0;
+      p.burstLeft = 0;
+      p.sprayIndex = 0;
+    }
+    const w = p.weapon;
+    const rt = p.weapons[p.slot];
+    p.cooldown = Math.max(-dt, p.cooldown - dt);
+    p.drawTimer = Math.max(0, p.drawTimer - dt);
+    p.sinceShot = Math.min(10, p.sinceShot + dt);
+    // A short pause resets the spray: the next round is a "first shot" again.
+    if (p.sinceShot > Math.max(0.3, w.fireInterval * 2.2) && p.burstLeft === 0) p.sprayIndex = 0;
+
+    // Fire mode selector.
+    if (pressed & Btn.FireMode && w.fireModes.length > 1 && p.burstLeft === 0) {
+      rt.mode = (rt.mode + 1) % w.fireModes.length;
+      this.emit({ type: "firemode", player: p.id, weapon: w.id, mode: w.fireModes[rt.mode] });
+    }
+
+    // Reload progress.
+    if (p.reloadTimer >= 0) {
+      p.reloadTimer -= dt;
+      if (p.reloadTimer <= 0) {
+        rt.ammo = w.magSize;
+        p.reloadTimer = -1;
+      }
+    }
+    const startReload = () => {
+      if (p.reloadTimer >= 0 || rt.ammo >= w.magSize || p.drawTimer > 0) return;
+      p.reloadTimer = w.reloadTime;
+      this.emit({ type: "reload", player: p.id, weapon: w.id });
+    };
+    if (pressed & Btn.Reload) startReload();
+
+    // Aim down sights.
+    const wantAds = (cmd.buttons & Btn.Ads) !== 0 && !p.sprinting && p.reloadTimer < 0 && !p.sliding;
+    const adsRate = dt / w.adsTime;
+    p.ads = wantAds ? Math.min(1, p.ads + adsRate) : Math.max(0, p.ads - adsRate * 1.4);
+
+    // Fire.
+    const mode = w.fireModes[rt.mode] ?? w.fireModes[0];
+    const canFire = this.phase === "live" && !p.sprinting && p.drawTimer <= 0 && p.reloadTimer < 0;
+    if (!canFire) p.burstLeft = 0;
+    const pulled = (pressed & Btn.Fire) !== 0;
+    // Cooldowns are whole ticks; the epsilon keeps float error from adding a tick.
+    const ready = p.cooldown <= 1e-6;
+    if (mode === "burst" && pulled && p.burstLeft === 0 && canFire && ready && rt.ammo > 0) p.burstLeft = w.burst.count;
+    const wantsFire = mode === "auto" ? (cmd.buttons & Btn.Fire) !== 0 : mode === "burst" ? p.burstLeft > 0 || pulled : pulled;
+    if (wantsFire && canFire && ready) {
+      if (rt.ammo <= 0) {
+        p.burstLeft = 0;
+        if (pulled) this.emit({ type: "dryfire", player: p.id });
+        startReload();
+      } else {
+        this.fire(p, cmd, mode);
+        if (rt.ammo === 0) {
+          p.burstLeft = 0;
+          startReload();
+        }
+      }
+    }
+
+    // Recovery: full when idle, partial while still firing (caps the climb so a
+    // long spray settles into a controllable band instead of running away).
+    p.bloom = Math.max(0, p.bloom - w.spread.recovery * dt);
+    const spraying = p.sinceShot < w.fireInterval * 1.5 + dt || p.burstLeft > 0;
+    const k = Math.exp(-w.recoil.recovery * (spraying ? w.recoil.sustain : 1) * dt);
+    p.recoilPitch *= k;
+    p.recoilYaw *= k;
+  }
+
+  private fire(p: SimPlayer, cmd: InputCommand, mode: FireMode) {
+    const w = p.weapon;
+    const rt = p.weapons[p.slot];
+    let interval = w.fireInterval;
+    if (mode === "burst" && p.burstLeft > 0) {
+      p.burstLeft--;
+      interval = p.burstLeft > 0 ? w.burst.interval : w.burst.delay;
+    }
+    // Intervals are whole ticks: no sub-tick carry (it made the first gap of a spray a tick short).
+    p.cooldown = Math.max(p.cooldown, 0) + interval;
+    rt.ammo--;
+    p.protectedFor = 0;
+    p.shotsFired++;
+
+    const origin = p.eye(this.eyeTmp);
+    const spread = currentSpread(p, w);
+    const aimYaw = p.yaw + p.recoilYaw;
+    const aimPitch = p.pitch + p.recoilPitch;
+    const rewind = this.rewindTickFor(cmd);
+    const poseOf = (t: SimPlayer): HitboxPose =>
+      (rewind !== null ? this.historyPose(rewind, t.id) : undefined) ?? {
+        x: t.pos.x,
+        y: t.pos.y,
+        z: t.pos.z,
+        crouch: t.crouch,
+        alive: t.alive,
+      };
+
+    const impacts: ImpactInfo[] = [];
+    const damage = new Map<SimPlayer, { amount: number; head: boolean }>();
+    for (let i = 0; i < w.pellets; i++) {
+      const dir = pelletDirection(aimYaw, aimPitch, spread, p.seed, p.shotIndex, i, this.dirTmp);
+      const tr = traceShot(this.physics, p, this.players.values(), poseOf, origin, dir, w.range);
+      impacts.push({ point: tr.point, normal: tr.normal, playerId: tr.victim?.id ?? null, headshot: tr.headshot, hit: tr.hit });
+      if (tr.victim) {
+        const amount = w.damage * (tr.headshot ? w.headMultiplier : 1) * falloffScale(w, tr.t);
+        const d = damage.get(tr.victim) ?? { amount: 0, head: false };
+        d.amount += amount;
+        d.head ||= tr.headshot;
+        damage.set(tr.victim, d);
+      }
+    }
+    p.shotIndex++;
+
+    // Recoil: a fixed, learnable pattern per weapon with only a small random
+    // part, softened while aiming down sights or crouched. Deterministic, so
+    // server and client prediction agree exactly.
+    const jitter = Math.sin(p.shotIndex * 12.9898 + p.seed) * 43758.5453;
+    const j = jitter - Math.floor(jitter);
+    const control = (1 - 0.25 * p.ads) * (p.grounded && p.crouch > 0.5 && !p.sliding ? 0.85 : 1);
+    const pat = w.recoil.pattern;
+    const side = pat.length ? pat[p.sprayIndex % pat.length] : 0;
+    p.recoilPitch = Math.min(w.recoil.max, p.recoilPitch + w.recoil.pitch * (0.95 + 0.1 * j) * control);
+    p.recoilYaw += (side + (j - 0.5) * 0.3) * w.recoil.yaw * control;
+    p.recoilYaw = Math.max(-w.recoil.max * 0.5, Math.min(w.recoil.max * 0.5, p.recoilYaw));
+    p.bloom = Math.min(w.spread.max, p.bloom + w.spread.perShot * (1 - 0.4 * p.ads));
+    p.sprayIndex++;
+    p.sinceShot = 0;
+
+    this.emit({ type: "shot", shooter: p.id, weapon: w.id, origin: { ...origin }, impacts });
+
+    if (damage.size > 0) {
+      p.shotsHit++;
+      let anyHead = false;
+      for (const [victim, d] of damage) {
+        anyHead ||= d.head;
+        this.applyDamage(p, victim, d.amount, d.head);
+      }
+      if (anyHead) p.headshots++;
+    }
+  }
+
+  private rewindTickFor(cmd: InputCommand): number | null {
+    if (cmd.viewTick === undefined || !Number.isFinite(cmd.viewTick)) return null;
+    const back = this.tick - cmd.viewTick;
+    if (back <= 0) return null;
+    return this.tick - Math.min(back, MAX_REWIND_TICKS);
+  }
+
+  /** Hitbox pose at a (possibly fractional) past tick, interpolated between recorded ticks. */
+  private historyPose(tick: number, id: string): HitboxPose | undefined {
+    const t0 = Math.floor(tick);
+    const a = this.history.get(t0, id);
+    const f = tick - t0;
+    if (!a || f < 1e-3) return a;
+    const b = this.history.get(t0 + 1, id);
+    if (!b || !b.alive || !a.alive) return a;
+    // Don't blend across teleports (respawns).
+    if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > 3) return f < 0.5 ? a : b;
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, crouch: a.crouch + (b.crouch - a.crouch) * f, alive: true };
+  }
+
+  // ── Damage, death, spawning ─────────────────────────────────────────
+  applyDamage(attacker: SimPlayer, victim: SimPlayer, raw: number, headshot: boolean) {
+    if (!victim.alive || victim.protectedFor > 0 || this.phase !== "live") return;
+    if (this.sameTeam(attacker, victim)) return; // no friendly fire
+    const amount = Math.max(1, Math.round(raw));
+    victim.health -= amount;
+    victim.lastDamageAt = this.time;
+    if (attacker !== victim) {
+      const log = victim.damageLog.get(attacker.id) ?? { dmg: 0, time: 0 };
+      log.dmg += amount;
+      log.time = this.time;
+      victim.damageLog.set(attacker.id, log);
+    }
+    this.emit({
+      type: "damage",
+      attacker: attacker.id,
+      victim: victim.id,
+      amount,
+      headshot,
+      health: Math.max(0, victim.health),
+      from: attacker.eye(),
+    });
+    if (victim.health <= 0) this.kill(victim, attacker, attacker.weapons[attacker.slot].id, headshot);
+  }
+
+  private kill(victim: SimPlayer, killer: SimPlayer | null, weapon: SimPlayer["weapons"][0]["id"], headshot: boolean) {
+    victim.alive = false;
+    victim.health = 0;
+    victim.deaths++;
+    victim.streak = 0;
+    victim.respawnTimer = PLAYER.respawnTime;
+    victim.vel.x = victim.vel.y = victim.vel.z = 0;
+    victim.sliding = false;
+    victim.sprinting = false;
+    victim.ads = 0;
+    victim.reloadTimer = -1;
+
+    if (killer && killer !== victim) {
+      killer.kills++;
+      killer.streak++;
+      const team = this.teamOf(killer);
+      if (team >= 0) this.teamKills[team]++;
+      killer.score += SCORE_KILL + (headshot ? SCORE_HEADSHOT_BONUS : 0);
+    }
+    for (const [aid, rec] of victim.damageLog) {
+      if (killer && aid === killer.id) continue;
+      const a = this.players.get(aid);
+      if (a && rec.dmg >= ASSIST_MIN_DAMAGE && this.time - rec.time <= ASSIST_WINDOW) {
+        a.assists++;
+        a.score += SCORE_ASSIST;
+        this.emit({ type: "assist", player: a.id, victim: victim.id });
+      }
+    }
+    victim.damageLog.clear();
+    this.emit({
+      type: "kill",
+      killer: killer?.id ?? victim.id,
+      victim: victim.id,
+      weapon,
+      headshot,
+      streak: killer && killer !== victim ? killer.streak : 0,
+    });
+    if (killer && killer !== victim) {
+      const team = this.teamOf(killer);
+      if (team >= 0 ? this.teamKills[team] >= this.settings.killLimit : killer.kills >= this.settings.killLimit) this.endMatch(team >= 0 ? this.leader() : killer);
+    }
+  }
+
+  private spawn(p: SimPlayer) {
+    if (p.pendingLoadout) {
+      p.applyLoadout(p.pendingLoadout);
+      p.pendingLoadout = null;
+    } else {
+      for (const w of p.weapons) w.ammo = WEAPONS[w.id].magSize;
+    }
+    const s = this.pickSpawn(p);
+    p.pos = { ...s.pos };
+    p.vel = vec3();
+    p.yaw = s.yaw;
+    p.pitch = 0;
+    p.crouch = 0;
+    p.sliding = false;
+    p.sprinting = false;
+    p.grounded = true;
+    p.airTime = 0;
+    p.alive = true;
+    p.health = PLAYER.maxHealth;
+    p.protectedFor = PLAYER.spawnProtection;
+    p.slot = 0;
+    p.drawTimer = p.weapon.drawTime * 0.6;
+    p.reloadTimer = -1;
+    p.cooldown = 0;
+    p.ads = 0;
+    p.bloom = 0;
+    p.recoilPitch = p.recoilYaw = 0;
+    p.lastDamageAt = -999;
+    p.damageLog.clear();
+    syncCollider(p);
+    this.emit({ type: "spawn", player: p.id, pos: { ...p.pos }, yaw: p.yaw });
+  }
+
+  /** Prefer spawns far from (and out of sight of) living enemies. */
+  private pickSpawn(p: SimPlayer) {
+    const enemies = [...this.players.values()].filter((o) => o !== p && o.alive && !this.sameTeam(o, p));
+    const team = this.teamOf(p);
+    let best = this.map.spawns[0];
+    let bestScore = -Infinity;
+    const eye = vec3();
+    for (const s of this.map.spawns) {
+      let minD = 60;
+      let seen = false;
+      eye.x = s.pos.x;
+      eye.y = s.pos.y + PLAYER.standEye;
+      eye.z = s.pos.z;
+      for (const e of enemies) {
+        const d = distance(s.pos, e.pos);
+        minD = Math.min(minD, d);
+        if (!seen && d < 45 && this.physics.lineClear(e.eye(), eye)) seen = true;
+      }
+      // Team modes: red holds the west half, blue the east.
+      const home = team >= 0 && (team === 0 ? s.pos.x < -2 : s.pos.x > 2) ? 14 : 0;
+      const score = minD - (seen ? 25 : 0) + home + this.rng.next() * 8;
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  private updateVitals(p: SimPlayer, dt: number) {
+    p.protectedFor = Math.max(0, p.protectedFor - dt);
+    if (p.health < PLAYER.maxHealth && this.time - p.lastDamageAt > PLAYER.regenDelay) {
+      p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenPerSecond * dt);
+    }
+  }
+
+  // ── Match ───────────────────────────────────────────────────────────
+  leader(): SimPlayer | null {
+    let best: SimPlayer | null = null;
+    // Team modes: the top scorer of the leading team.
+    const lead = this.settings.mode === "tdm" ? (this.teamKills[0] >= this.teamKills[1] ? 0 : 1) : -1;
+    for (const p of this.players.values()) {
+      if (lead >= 0 && this.teamOf(p) !== lead) continue;
+      if (!best || p.kills > best.kills || (p.kills === best.kills && p.score > best.score)) best = p;
+    }
+    return best;
+  }
+
+  private endMatch(winner: SimPlayer | null) {
+    if (this.phase === "ended") return;
+    this.phase = "ended";
+    this.winnerId = winner?.id ?? null;
+    this.emit({ type: "match", phase: "ended", winnerId: this.winnerId });
+  }
+
+  // ── Views ───────────────────────────────────────────────────────────
+  snapshotPlayer(p: SimPlayer): PlayerSnapshot {
+    const w = p.weapon;
+    return {
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      isBot: p.isBot,
+      pos: { ...p.pos },
+      vel: { ...p.vel },
+      yaw: p.yaw,
+      pitch: p.pitch,
+      crouch: p.crouch,
+      grounded: p.grounded,
+      sliding: p.sliding,
+      sprinting: p.sprinting,
+      alive: p.alive,
+      health: p.health,
+      respawnIn: p.alive ? 0 : Math.max(0, p.respawnTimer),
+      protectedFor: p.protectedFor,
+      slot: p.slot,
+      weapon: w.id,
+      loadout: { ...(p.pendingLoadout ?? p.loadout) },
+      ammo: [p.weapons[0].ammo, p.weapons[1].ammo],
+      fireMode: w.fireModes[p.weapons[p.slot].mode] ?? w.fireModes[0],
+      reload: p.reloadTimer >= 0 ? 1 - p.reloadTimer / w.reloadTime : -1,
+      draw: w.drawTime > 0 ? 1 - p.drawTimer / w.drawTime : 1,
+      ads: p.ads,
+      spread: currentSpread(p, w),
+      recoilPitch: p.recoilPitch,
+      recoilYaw: p.recoilYaw,
+      kills: p.kills,
+      deaths: p.deaths,
+      assists: p.assists,
+      score: p.score,
+      streak: p.streak,
+      shotsFired: p.shotsFired,
+      shotsHit: p.shotsHit,
+      headshots: p.headshots,
+      lastInputSeq: p.lastInputSeq,
+    };
+  }
+
+  snapshot(): WorldSnapshot {
+    return {
+      tick: this.tick,
+      time: this.time,
+      phase: this.phase,
+      timeLeft: this.timeLeft,
+      killLimit: this.settings.killLimit,
+      winnerId: this.winnerId,
+      mode: this.settings.mode,
+      teamScores: [this.teamKills[0], this.teamKills[1]],
+      players: [...this.players.values()].map((p) => this.snapshotPlayer(p)),
+    };
+  }
+
+  /** Eye position helper for hosts (e.g. bots, spectators). */
+  eyeOf(id: string): Vec3 | null {
+    const p = this.players.get(id);
+    return p ? p.eye() : null;
+  }
+
+  dispose() {
+    this.physics.dispose();
+    this.players.clear();
+  }
+}

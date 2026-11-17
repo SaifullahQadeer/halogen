@@ -1,0 +1,242 @@
+import { DEFAULT_LOADOUT, DEFAULT_MATCH, isValidLoadout, ROOM_LIMITS, type CreateRoomOptions, type Loadout, type MatchSettings } from "@halogen/shared";
+
+export type Action =
+  | "forward"
+  | "back"
+  | "left"
+  | "right"
+  | "jump"
+  | "crouch"
+  | "sprint"
+  | "fire"
+  | "ads"
+  | "reload"
+  | "fireMode"
+  | "primary"
+  | "secondary"
+  | "swap"
+  | "scoreboard";
+
+export const ACTION_LABELS: Record<Action, string> = {
+  forward: "Move forward",
+  back: "Move back",
+  left: "Strafe left",
+  right: "Strafe right",
+  jump: "Jump",
+  crouch: "Crouch / slide",
+  sprint: "Sprint",
+  fire: "Fire",
+  ads: "Aim down sights",
+  reload: "Reload",
+  fireMode: "Fire mode (auto / burst / semi)",
+  primary: "Primary weapon",
+  secondary: "Secondary weapon",
+  swap: "Swap weapon",
+  scoreboard: "Scoreboard",
+};
+
+export const DEFAULT_BINDINGS: Record<Action, string> = {
+  forward: "KeyW",
+  back: "KeyS",
+  left: "KeyA",
+  right: "KeyD",
+  jump: "Space",
+  crouch: "KeyC",
+  sprint: "ShiftLeft",
+  fire: "Mouse0",
+  ads: "Mouse2",
+  reload: "KeyR",
+  fireMode: "KeyB",
+  primary: "Digit1",
+  secondary: "Digit2",
+  swap: "KeyQ",
+  scoreboard: "Tab",
+};
+
+export type Quality = "low" | "medium" | "high";
+export type CrosshairStyle = "cross" | "dot" | "circle";
+
+export interface SettingsData {
+  version: number;
+  playerName: string;
+  sensitivity: number;
+  /** Vertical look speed relative to horizontal (1 = same). */
+  sensitivityY: number;
+  adsSensitivity: number;
+  invertY: boolean;
+  fov: number;
+  toggleCrouch: boolean;
+  toggleAds: boolean;
+  toggleSprint: boolean;
+  viewBob: boolean;
+  cameraShake: boolean;
+  /** Stylised painted art (default) instead of photo-scanned materials. Applies on reload. */
+  paintedStyle: boolean;
+  /** Floating damage numbers on hits. */
+  damageNumbers: boolean;
+  /** Other players' tracer rounds (off by default). */
+  tracers: boolean;
+  showFps: boolean;
+  crosshair: {
+    style: CrosshairStyle;
+    color: string;
+    size: number;
+    gap: number;
+    thickness: number;
+    dot: boolean;
+    outline: boolean;
+    dynamic: boolean;
+  };
+  quality: Quality;
+  /** True until the player picks a preset; the app then chooses one from the GPU. */
+  qualityAuto: boolean;
+  /** Maximum render scale; dynamic resolution may go lower to hold 60 fps. */
+  renderScale: number;
+  dynamicResolution: boolean;
+  masterVolume: number;
+  sfxVolume: number;
+  ambienceVolume: number;
+  bindings: Record<Action, string>;
+  loadout: Loadout;
+  match: MatchSettings;
+  /** Game server URL ("" = same host as the page, port 2567). */
+  serverUrl: string;
+  /** Last options used to create an online arena. */
+  online: CreateRoomOptions;
+  /** Show ping / packet stats while playing online. */
+  showNetStats: boolean;
+}
+
+export const DEFAULT_SETTINGS: SettingsData = {
+  version: 1,
+  playerName: "Operator",
+  sensitivity: 2.0,
+  sensitivityY: 1.0,
+  adsSensitivity: 0.85,
+  invertY: false,
+  fov: 100,
+  toggleCrouch: false,
+  toggleAds: false,
+  toggleSprint: false,
+  viewBob: true,
+  cameraShake: true,
+  paintedStyle: true,
+  damageNumbers: true,
+  tracers: false,
+  showFps: false,
+  crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: false, outline: true, dynamic: true },
+  quality: "high",
+  qualityAuto: true,
+  renderScale: 1,
+  dynamicResolution: true,
+  masterVolume: 0.8,
+  sfxVolume: 0.9,
+  ambienceVolume: 0.5,
+  bindings: { ...DEFAULT_BINDINGS },
+  loadout: { ...DEFAULT_LOADOUT },
+  match: { ...DEFAULT_MATCH },
+  serverUrl: "",
+  online: {
+    roomName: "",
+    mapId: "kiln",
+    maxHumans: ROOM_LIMITS.defaultHumans,
+    botFill: 3,
+    botDifficulty: "normal",
+    killLimit: 25,
+    timeLimit: 480,
+  },
+  showNetStats: false,
+};
+
+const STORAGE_KEY = "halogen.settings.v1";
+
+type Listener = (s: SettingsData) => void;
+
+const merge = <T extends object>(base: T, over: unknown): T => {
+  if (!over || typeof over !== "object") return structuredClone(base);
+  const out: Record<string, unknown> = structuredClone(base) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(over as Record<string, unknown>)) {
+    if (!(k in out)) continue;
+    const b = out[k];
+    if (b && typeof b === "object" && !Array.isArray(b)) out[k] = merge(b as object, v);
+    else if (typeof v === typeof b) out[k] = v;
+  }
+  return out as T;
+};
+
+/** Persisted user settings with change notification. */
+export class Settings {
+  data: SettingsData;
+  private listeners = new Set<Listener>();
+
+  constructor() {
+    let stored: unknown = null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) stored = JSON.parse(raw);
+    } catch {
+      stored = null;
+    }
+    this.data = merge(DEFAULT_SETTINGS, stored);
+    if (!isValidLoadout(this.data.loadout)) this.data.loadout = { ...DEFAULT_LOADOUT };
+  }
+
+  update(mut: (d: SettingsData) => void) {
+    mut(this.data);
+    this.save();
+    for (const l of this.listeners) l(this.data);
+  }
+
+  onChange(l: Listener): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+
+  resetSection(keys: (keyof SettingsData)[]) {
+    this.update((d) => {
+      for (const k of keys) (d as unknown as Record<string, unknown>)[k] = structuredClone(DEFAULT_SETTINGS[k]);
+    });
+  }
+
+  private save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+    } catch {
+      /* storage unavailable (private mode) — settings stay in memory */
+    }
+  }
+}
+
+/** Human-readable label for a KeyboardEvent.code / mouse binding. */
+export const bindingLabel = (code: string): string => {
+  if (!code) return "—";
+  if (code.startsWith("Mouse")) return ["LMB", "MMB", "RMB", "MB4", "MB5"][Number(code.slice(5))] ?? code;
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  if (code.startsWith("Numpad")) return "Num " + code.slice(6);
+  const map: Record<string, string> = {
+    Space: "Space",
+    ShiftLeft: "L-Shift",
+    ShiftRight: "R-Shift",
+    ControlLeft: "L-Ctrl",
+    ControlRight: "R-Ctrl",
+    AltLeft: "L-Alt",
+    AltRight: "R-Alt",
+    Tab: "Tab",
+    CapsLock: "Caps",
+    Backquote: "`",
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    ArrowLeft: "←",
+    ArrowRight: "→",
+    Enter: "Enter",
+    Backspace: "Bksp",
+  };
+  return map[code] ?? code;
+};
+
+/** Vertical FOV (degrees) from the horizontal setting at a 16:9 reference. */
+export const verticalFov = (horizontalDeg: number): number => {
+  const h = (horizontalDeg * Math.PI) / 180;
+  return (2 * Math.atan(Math.tan(h / 2) * (9 / 16)) * 180) / Math.PI;
+};

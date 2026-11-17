@@ -1,0 +1,381 @@
+import * as THREE from "three";
+import type { Room } from "@colyseus/sdk";
+import { getMap, initPhysics, type MapDef, type MatchSettings, MAPS, TEAM_COLORS } from "@halogen/shared";
+import { MenuStage } from "./MenuStage";
+import { AudioEngine } from "../audio/AudioEngine";
+import { Input } from "../core/Input";
+import { Settings } from "../core/Settings";
+import { ClientGame } from "../game/ClientGame";
+import { createCombatant, type Combatant } from "../render/Combatant";
+import { OperatorLibrary } from "../render/RiggedAvatar";
+import { TextureLibrary } from "../render/Textures";
+import { GameRenderer } from "../render/GameRenderer";
+import { OnlineService } from "../net/OnlineService";
+import { LocalSession } from "../session/LocalSession";
+import { NetworkSession } from "../session/NetworkSession";
+import type { Session } from "../session/Session";
+import { h } from "../ui/dom";
+import { MainMenu, type Section } from "../ui/MainMenu";
+
+type State = "loading" | "menu" | "match";
+
+/** Yield to the browser so progress paints; rAF stalls in background tabs, so fall back to a timer. */
+const nextFrame = () =>
+  new Promise<void>((r) => {
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        r();
+      }
+    };
+    requestAnimationFrame(finish);
+    setTimeout(finish, 60);
+  });
+
+/** Top-level state machine: loading → menu ⇄ match. */
+export class App {
+  private readonly settings = new Settings();
+  private readonly audio = new AudioEngine();
+  private readonly online = new OnlineService();
+  private input!: Input;
+  private gfx!: GameRenderer;
+  private map!: MapDef;
+  private state: State = "loading";
+  private menu: MainMenu | null = null;
+  private game: ClientGame | null = null;
+  /** Off-scene warm-up operator; holds the compiled avatar shader for the session. */
+  private warmAvatars: Combatant[] = [];
+  private last = performance.now();
+  private menuTime = 0;
+  private lastMatch: { match: MatchSettings; name: string } | null = null;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly ui: HTMLElement,
+  ) {}
+
+  async start() {
+    const bar = h("i");
+    const step = h("div", { class: "step" }, "Initialising");
+    const loading = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "bar" }, bar), step);
+    this.ui.append(loading);
+    const progress = async (p: number, label: string) => {
+      bar.style.width = `${Math.round(p * 100)}%`;
+      step.textContent = label;
+      await nextFrame();
+    };
+    try {
+      await progress(0.1, "Starting physics");
+      await initPhysics();
+      await progress(0.3, "Creating renderer");
+      this.gfx = new GameRenderer(this.canvas);
+      this.input = new Input(this.settings, this.canvas);
+      if (this.settings.data.qualityAuto) {
+        const q = this.gfx.suggestedQuality();
+        this.settings.update((d) => (d.quality = q));
+      }
+      await progress(0.4, "Loading textures");
+      TextureLibrary.painted = this.settings.data.paintedStyle;
+      await this.gfx.materials.tex.preloadPhotos((f) => {
+        bar.style.width = `${Math.round((0.4 + f * 0.1) * 100)}%`;
+      });
+      await progress(0.5, "Generating materials & map");
+      if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "kiln"));
+      this.map = getMap(this.settings.data.match.mapId);
+      this.gfx.loadMap(this.map);
+      this.gfx.setQuality(this.settings.data.quality, this.settings.data.renderScale, this.settings.data.dynamicResolution);
+      await progress(0.75, "Compiling shaders");
+      // Warm every shader/texture (incl. a sample combatant) so nothing compiles mid-fight.
+      // Rigged operators (Mixamo GLBs) when installed; the procedural ones otherwise.
+      const lib = await OperatorLibrary.load().catch((e) => (console.warn("operators:", e), null));
+      const samples = Array.from({ length: Math.max(1, lib?.variants.length ?? 1) }, (_, i) => createCombatant(`warmup${i}`, 0x3fe0d0, true));
+      if (lib && !lib.animated) samples.push(createCombatant("warmup-proc", 0x3fe0d0)); // matches use the procedural operator
+      await this.gfx.warmup(samples.map((s) => s.root));
+      // Keep the samples' materials alive: disposing them would release the compiled
+      // skinned-operator programs and the first real avatar would recompile mid-match.
+      this.warmAvatars = samples;
+      await progress(1, "Ready");
+    } catch (err) {
+      console.error(err);
+      step.replaceChildren();
+      loading.append(
+        h(
+          "div",
+          { class: "error" },
+          "HALOGEN couldn't start: ",
+          String((err as Error)?.message ?? err),
+          h("br"),
+          "A desktop browser with WebGL2 and WebAssembly is required.",
+        ),
+      );
+      return;
+    }
+
+    this.applySettings();
+    this.settings.onChange(() => this.applySettings());
+    this.installUiSounds();
+    loading.remove();
+    this.showMenu();
+    requestAnimationFrame(this.loop);
+    if (import.meta.env.DEV) {
+      const self = this;
+      (window as unknown as Record<string, unknown>).__halogen = {
+        app: this,
+        get game() {
+          return self.game;
+        },
+        deploy: (bots = 5) => this.startMatch({ ...this.settings.data.match, botCount: bots }, this.settings.data.playerName),
+        /** Load a map by id (dev). */
+        loadMap: (id: string) => this.switchMap(id),
+        /** Dev: render every map from `views[id]` (or its first showcase point) and save public/maps/<id>.jpg. */
+        mapThumbs: async (views: Record<string, { pos: [number, number, number]; look: [number, number, number]; fov?: number }> = {}) => {
+          const out: Record<string, number> = {};
+          const prev = this.map.id;
+          this.stage?.hide(true);
+          for (const id of Object.keys(MAPS)) {
+            await this.switchMap(id);
+            const v = views[id] ?? { pos: [this.map.showcase[0].pos.x, this.map.showcase[0].pos.y, this.map.showcase[0].pos.z], look: [this.map.showcase[0].look.x, this.map.showcase[0].look.y, this.map.showcase[0].look.z] };
+            const cam = this.gfx.camera;
+            const showVm = this.gfx.showViewmodel;
+            this.gfx.showViewmodel = false;
+            this.state = "loading"; // the lobby stops driving the camera
+            cam.position.set(...v.pos);
+            cam.lookAt(...v.look);
+            cam.fov = v.fov ?? 50;
+            cam.updateProjectionMatrix();
+            for (let i = 0; i < 4; i++) this.gfx.render(performance.now() / 1000, 1 / 60);
+            const blob = await new Promise<Blob | null>((res) => {
+              this.gfx.render(performance.now() / 1000, 1 / 60);
+              this.gfx.renderer.domElement.toBlob(res, "image/jpeg", 0.86);
+            });
+            this.gfx.showViewmodel = showVm;
+            if (blob) {
+              await fetch(`/__assets/maps/${id}.jpg`, { method: "POST", body: blob });
+              out[id] = blob.size;
+            }
+          }
+          this.state = "menu";
+          await this.switchMap(prev);
+          this.stage?.hide(false);
+          return out;
+        },
+        /** Reload rigged operators from another manifest (e.g. the synthetic test rig), re-warm shaders. */
+        operators: async (manifest = "operators.json", synthetic = false) => {
+          if (synthetic) await (await import("../tools/syntheticOperator")).buildSyntheticOperator();
+          const lib = await OperatorLibrary.load(undefined, manifest);
+          const samples = Array.from({ length: Math.max(1, lib?.variants.length ?? 1) }, (_, i) => createCombatant(`warmup${i}`, 0x3fe0d0));
+          await this.gfx.warmup(samples.map((x) => x.root));
+          this.warmAvatars.push(...samples);
+          return lib ? lib.variants.map((v) => v.name) : null;
+        },
+        online: this.online,
+        /** Quick-play into an online arena (server must be running). */
+        quickOnline: async () => {
+          if (this.online.status !== "online") await this.online.connect(this.settings.data.serverUrl.trim() || `ws://${location.hostname}:2567`);
+          const room = await this.online.quickPlay({ name: this.settings.data.playerName, loadout: this.settings.data.loadout });
+          await this.startOnline(room);
+        },
+        /** Stage operators for visual inspection (freezes the app loop). */
+        showcase: async (opts: Record<string, unknown> = {}) => {
+          const mod = await import("./devShowcase");
+          this.state = "loading";
+          document.getElementById("ui")!.style.display = "none";
+          return mod.showcase(this.gfx, opts);
+        },
+        /** Freeze the app loop and render from a fixed camera: look([x,y,z], [tx,ty,tz]). */
+        look: async (from: [number, number, number], at: [number, number, number], fov?: number) => {
+          const mod = await import("./devShowcase");
+          this.state = "loading";
+          document.getElementById("ui")!.style.display = "none";
+          mod.look(this.gfx, from, at, fov);
+        },
+        /** Median ms/frame and draw calls for a quality preset at the current camera. */
+        bench: async (quality = "medium") => (await import("./devShowcase")).bench(this.gfx, quality),
+        /** Advance the app by `seconds` at 60 fps without rAF (works in hidden tabs). */
+        advance: (seconds: number) => {
+          const frames = Math.round(seconds * 60);
+          for (let i = 0; i < frames; i++) this.tickFrame(1 / 60, this.last + 1000 / 60, i === frames - 1);
+        },
+      };
+    }
+  }
+
+  private applySettings() {
+    const d = this.settings.data;
+    this.gfx.setQuality(d.quality, d.renderScale, d.dynamicResolution);
+    this.audio.setVolumes(d.masterVolume, d.sfxVolume, d.ambienceVolume);
+  }
+
+  /** Subtle hover/click feedback on every interactive UI element. */
+  private installUiSounds() {
+    let lastHover: Element | null = null;
+    this.ui.addEventListener("pointerover", (e) => {
+      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap");
+      if (t && t !== lastHover) this.audio.ui("hover");
+      lastHover = t;
+    });
+    this.ui.addEventListener("pointerdown", (e) => {
+      this.audio.unlock();
+      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap, .switch, .swatch");
+      if (t) this.audio.ui("click");
+    });
+  }
+
+  private stage: MenuStage | null = null;
+  private stageUnsub: (() => void) | null = null;
+
+  /** Lobby operator: team colour and loadout follow the settings. */
+  private syncStage() {
+    if (!this.stage) return;
+    const d = this.settings.data;
+    this.stage.setLook(d.loadout.primary, d.match.mode === "tdm" ? TEAM_COLORS[0] : 0x3fe0d0);
+  }
+
+  private showMenu(section: Section = "play") {
+    this.state = "menu";
+    this.gfx.showViewmodel = false;
+    this.stage ??= new MenuStage(this.gfx, TEAM_COLORS[0]);
+    this.stage.setMap(this.map);
+    this.syncStage();
+    this.stageUnsub ??= this.settings.onChange(() => this.syncStage());
+    this.menu = new MainMenu(
+      this.settings,
+      this.input,
+      this.online,
+      { onDeploy: (m, name) => void this.startMatch(m, name), onJoinOnline: (room) => void this.startOnline(room), onSelectMap: (id) => void this.switchMap(id) },
+      section,
+    );
+    this.ui.append(this.menu.el);
+    // Drag on the open centre of the lobby to turn the operator.
+    const el = this.menu.el;
+    let lastX = -1;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.target !== el || e.button !== 0) return;
+      lastX = e.clientX;
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("turning");
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (lastX < 0) return;
+      this.stage?.drag(e.clientX - lastX);
+      lastX = e.clientX;
+    });
+    const up = () => {
+      lastX = -1;
+      this.stage?.release();
+      el.classList.remove("turning");
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    if (matchMedia("(pointer: coarse)").matches && !matchMedia("(pointer: fine)").matches) {
+      this.menu.el.append(h("div", { class: "notice" }, "HALOGEN is built for desktop browsers with a mouse and keyboard."));
+    }
+  }
+
+  /** Load a different map (dims the screen briefly, recompiles its shaders). */
+  private async switchMap(id: string) {
+    if (!MAPS[id] || this.map.id === id) return;
+    const next = getMap(id);
+    const overlay = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "step" }, `Loading ${next.name}`));
+    this.ui.append(overlay);
+    await nextFrame();
+    this.map = next;
+    this.gfx.loadMap(next);
+    this.stage?.setMap(next);
+    this.applySettings();
+    await this.gfx.warmup(this.warmAvatars.map((a) => a.root));
+    overlay.remove();
+  }
+
+  private async startMatch(match: MatchSettings, name: string) {
+    this.audio.unlock();
+    this.lastMatch = { match, name };
+    await this.switchMap(match.mapId);
+    this.runSession(new LocalSession(match, name, this.settings.data.loadout));
+  }
+
+  /** Online: attach a predicted/interpolated session to a joined room. */
+  private async startOnline(room: Room) {
+    this.audio.unlock();
+    let session: NetworkSession | null = null;
+    try {
+      session = await NetworkSession.attach(room, this.settings.data.loadout);
+      await this.switchMap(session.map.id);
+      this.runSession(session);
+    } catch (err) {
+      console.error("[online] failed to start session", err);
+      if (session) session.dispose();
+      else void room.leave(true).catch(() => undefined);
+      this.game = null;
+      if (!this.menu) this.showMenu("online");
+      else this.menu.show("online");
+    }
+  }
+
+  private runSession(session: Session) {
+    const game = new ClientGame(this.gfx, session, this.settings, this.input, this.audio, this.ui, {
+      onExit: () => this.endMatch(false, session.online),
+      onPlayAgain: () => this.endMatch(true, session.online),
+    });
+    this.menu?.dispose();
+    this.menu = null;
+    this.stageUnsub?.();
+    this.stageUnsub = null;
+    this.stage?.dispose();
+    this.stage = null;
+    this.game = game;
+    this.state = "match";
+  }
+
+  private endMatch(again: boolean, online: boolean) {
+    this.game?.dispose();
+    this.game = null;
+    if (again && this.lastMatch && !online) {
+      this.startMatch(this.lastMatch.match, this.lastMatch.name);
+    } else {
+      this.showMenu(online ? "online" : "play");
+    }
+  }
+
+  private loop = (now: number) => {
+    const frameMs = now - this.last;
+    const dt = Math.min(0.1, Math.max(0, frameMs / 1000));
+    this.tickFrame(dt, now, true);
+    this.gfx.reportFrame(frameMs, now);
+    requestAnimationFrame(this.loop);
+  };
+
+  private tickFrame(dt: number, now: number, render: boolean) {
+    this.last = now;
+    if (this.state === "match" && this.game) {
+      this.game.frame(dt);
+    } else if (this.state === "menu") {
+      if (this.stage) this.stage.update(dt);
+      else this.menuCamera(dt);
+      this.gfx.effects.update(dt);
+    }
+    if (render) this.gfx.render(now / 1000, dt);
+  }
+
+  /** Slow cinematic flythrough between the map's showcase points. */
+  private menuCamera(dt: number) {
+    this.menuTime += dt;
+    const pts = this.map.showcase;
+    const seg = 14;
+    const t = (this.menuTime / seg) % pts.length;
+    const i = Math.floor(t);
+    const f = t - i;
+    const e = f * f * (3 - 2 * f);
+    const a = pts[i],
+      b = pts[(i + 1) % pts.length];
+    const cam = this.gfx.camera;
+    cam.position.set(a.pos.x + (b.pos.x - a.pos.x) * e, a.pos.y + (b.pos.y - a.pos.y) * e, a.pos.z + (b.pos.z - a.pos.z) * e);
+    const look = new THREE.Vector3(a.look.x + (b.look.x - a.look.x) * e, a.look.y + (b.look.y - a.look.y) * e, a.look.z + (b.look.z - a.look.z) * e);
+    cam.lookAt(look);
+    if (cam.fov !== 55) {
+      cam.fov = 55;
+      cam.updateProjectionMatrix();
+    }
+  }
+}

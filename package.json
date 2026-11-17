@@ -1,0 +1,26 @@
+{
+  "name": "halogen",
+  "private": true,
+  "version": "0.1.0",
+  "description": "HALOGEN \u2014 browser-based arena FPS (Three.js + Rapier + Colyseus)",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @halogen/client",
+    "dev:server": "npm run dev -w @halogen/server",
+    "build": "npm run build -w @halogen/client",
+    "preview": "npm run preview -w @halogen/client",
+    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/client --noEmit && tsc -p apps/server --noEmit",
+    "test": "vitest run",
+    "smoke:server": "npm run smoke -w @halogen/server",
+    "bench:sim": "tsx scripts/bench-sim.ts",
+    "test:net": "npm run nettest -w @halogen/server -- 10 120 12 && npm run test:reconnect -w @halogen/server && npm run test:cycle -w @halogen/server"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
