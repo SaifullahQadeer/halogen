@@ -19,5 +19,6 @@ export interface Combatant {
  */
 export const createCombatant = (id: string, color: number, posed = false): Combatant => {
   const lib = OperatorLibrary.current;
-  return lib && lib.variants.length && (lib.animated || posed) ? new RiggedAvatar(id, color, lib) : new AvatarView(id, color);
+  void posed; // rigged models animate procedurally when they have no clips
+  return lib && lib.variants.length ? new RiggedAvatar(id, color, lib) : new AvatarView(id, color);
 };

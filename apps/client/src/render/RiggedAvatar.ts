@@ -136,6 +136,57 @@ const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 
+const _pq = new THREE.Quaternion();
+const _ql = new THREE.Quaternion();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+/** Rotate a bone by a world-space rotation (its children follow). */
+const rotateWorld = (b: THREE.Object3D, qWorld: THREE.Quaternion) => {
+  if (!b.parent) return;
+  b.parent.updateWorldMatrix(true, false);
+  _pq.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld));
+  _ql.copy(_pq).invert().multiply(qWorld).multiply(_pq);
+  b.quaternion.premultiply(_ql);
+};
+
+const rotateAxis = (b: THREE.Object3D | null, axis: THREE.Vector3, angle: number) => {
+  if (b && angle !== 0) rotateWorld(b, _q1.setFromAxisAngle(axis, angle));
+};
+
+/** Turn bone `b` so the point `from` (world) swings to point toward `to` (world). */
+const aimBone = (b: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) => {
+  b.updateWorldMatrix(true, false);
+  const o = _d.setFromMatrixPosition(b.matrixWorld);
+  const f = _a.subVectors(from, o).normalize();
+  const t = _b.subVectors(to, o).normalize();
+  if (f.lengthSq() < 1e-8 || t.lengthSq() < 1e-8) return;
+  rotateWorld(b, _q2.setFromUnitVectors(f, t));
+};
+
+/** Two-bone IK: upper → lower → end reaches `target`, elbow/knee bent toward `pole` (world direction). */
+const solveTwoBone = (upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3, pole: THREE.Vector3) => {
+  end.updateWorldMatrix(true, false);
+  const S = new THREE.Vector3().setFromMatrixPosition(upper.matrixWorld);
+  const E = new THREE.Vector3().setFromMatrixPosition(lower.matrixWorld);
+  const W = new THREE.Vector3().setFromMatrixPosition(end.matrixWorld);
+  const la = S.distanceTo(E),
+    lb = E.distanceTo(W);
+  const toT = new THREE.Vector3().subVectors(target, S);
+  const d = THREE.MathUtils.clamp(toT.length(), Math.abs(la - lb) + 1e-3, la + lb - 1e-3);
+  const dir = toT.normalize();
+  const along = (la * la + d * d - lb * lb) / (2 * d);
+  const hgt = Math.sqrt(Math.max(0, la * la - along * along));
+  const side = _c.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
+  const elbow = new THREE.Vector3().copy(S).addScaledVector(dir, along).addScaledVector(side, hgt);
+  aimBone(upper, E, elbow);
+  end.updateWorldMatrix(true, false);
+  W.setFromMatrixPosition(end.matrixWorld);
+  aimBone(lower, W, target);
+};
+
 const palm = (hand: THREE.Object3D, finger: THREE.Object3D | null, out: THREE.Vector3) => {
   hand.getWorldPosition(out);
   if (finger) out.lerp(finger.getWorldPosition(_v3), 0.55);
@@ -336,6 +387,19 @@ export class RiggedAvatar {
   private recoil = 0;
   private deathT = -1;
   private readonly muzzleLocal = new THREE.Vector3();
+  /** No locomotion clips: legs, hips, arms and death are driven in code (see procedural()). */
+  private readonly procedural: boolean;
+  private readonly rig: Record<string, THREE.Object3D | null> = {};
+  private readonly rest = new Map<THREE.Object3D, THREE.Quaternion>();
+  private hipsRest = new THREE.Vector3();
+  private velF = 0;
+  private velR = 0;
+  private crouchS = 0;
+  private sprintS = 0;
+  private adsS = 0;
+  private leanS = 0;
+  private stepPhase = Math.random() * 10;
+  private deathDir = 1;
 
   constructor(
     readonly id: string,
@@ -383,6 +447,13 @@ export class RiggedAvatar {
     }
     this.spine = ["Spine1", "Spine2", "Neck"].map((b) => findBone(this.model, b));
     this.spineRest = this.spine.map((b) => (b ? b.quaternion.clone() : new THREE.Quaternion()));
+    this.procedural = !lib.animated;
+    for (const n of ["Hips", "Spine", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"]) {
+      const b = findBone(this.model, n);
+      this.rig[n] = b;
+      if (b) this.rest.set(b, b.quaternion.clone());
+    }
+    if (this.rig.Hips) this.hipsRest.copy(this.rig.Hips.position);
 
     // Weapons in the right hand, armband (identity colour) on the left arm.
     this.weaponMat = surfaceMaterial({ dissolve: true, ambient: true });
@@ -432,6 +503,7 @@ export class RiggedAvatar {
 
     if (!p.alive) {
       this.dieUpdate(dt);
+      if (this.procedural) this.proceduralDeath();
       this.finish(yaw, 0, dt);
       return;
     }
@@ -440,6 +512,12 @@ export class RiggedAvatar {
       this.dissolve.value = this.weaponDissolve.value = 0;
       this.root.visible = true;
       this.death?.stop();
+      this.model.quaternion.setFromAxisAngle(_v3.set(0, 1, 0), Math.PI);
+      this.model.position.set(0, 0, 0);
+    }
+    if (this.procedural) {
+      this.proceduralPose(p, yaw, pitch, dt);
+      return;
     }
 
     // Local velocity → directional weights.
@@ -575,6 +653,143 @@ export class RiggedAvatar {
       gun.updateWorldMatrix(true, false);
       this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gun.matrixWorld);
     }
+  }
+
+  /**
+   * Code-driven animation for rigged models without clips: the same gait, crouch, jump,
+   * aim and recoil as the procedural operators, applied to the Mixamo skeleton in world
+   * space (so it doesn't depend on the rig's bone axes), plus two-bone IK that keeps both
+   * hands on the weapon held where the player aims.
+   */
+  private proceduralPose(p: PlayerSnapshot, yaw: number, pitch: number, dt: number) {
+    const R = this.rig;
+    // Rest pose first: every term below is added on top of it.
+    for (const [b, q] of this.rest) b.quaternion.copy(q);
+    for (let i = 0; i < this.spine.length; i++) this.spine[i]?.quaternion.copy(this.spineRest[i]);
+    if (R.Hips) R.Hips.position.copy(this.hipsRest);
+    this.recoil = damp(this.recoil, 0, 18, dt);
+
+    const sy = Math.sin(yaw),
+      cy = Math.cos(yaw);
+    const right = new THREE.Vector3(cy, 0, -sy);
+    const forward = new THREE.Vector3(-sy, 0, -cy);
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    this.velF = damp(this.velF, -(sy * p.vel.x + cy * p.vel.z), 12, dt);
+    this.velR = damp(this.velR, cy * p.vel.x - sy * p.vel.z, 12, dt);
+    const sm = Math.hypot(this.velF, this.velR);
+    const dirF = sm > 0.1 ? this.velF / sm : 1;
+    const dirR = sm > 0.1 ? this.velR / sm : 0;
+    const amp = Math.min(1.25, sm / 6);
+    this.crouchS = damp(this.crouchS, p.crouch, 14, dt);
+    this.sprintS = damp(this.sprintS, p.sprinting ? 1 : 0, 8, dt);
+    this.adsS = damp(this.adsS, p.ads > 0.5 ? 1 : 0, 12, dt);
+    this.leanS = damp(this.leanS, p.sliding ? 1 : 0, 7, dt);
+    this.air = damp(this.air, p.grounded ? 0 : 1, 8, dt);
+    if (p.grounded && !p.sliding) this.stepPhase += dt * speed * (p.sprinting ? 1.2 : 1.55) * (this.velF < -0.4 ? -1 : 1);
+    const c = this.crouchS;
+
+    // Hips: crouch drop, stride bob, slide lean.
+    const bob = Math.abs(Math.sin(this.stepPhase)) * 0.035 * amp * (1 - this.air);
+    const drop = c * 0.36 + this.leanS * 0.4 + bob - this.air * 0.03;
+    if (R.Hips?.parent) {
+      R.Hips.parent.updateWorldMatrix(true, false);
+      const w = R.Hips.getWorldPosition(new THREE.Vector3());
+      const l0 = R.Hips.parent.worldToLocal(w.clone());
+      const l1 = R.Hips.parent.worldToLocal(w.add(_v3.set(0, -drop, 0)));
+      R.Hips.position.add(l1.sub(l0));
+    }
+    rotateAxis(R.Hips, right, c * 0.12 - this.leanS * 0.15);
+    rotateAxis(R.Hips, _v3.set(0, 1, 0), Math.sin(this.stepPhase) * 0.12 * amp * (1 - c));
+
+    // Legs: stride in the direction of travel, crouch fold, airborne tuck, slide.
+    for (let i = 0; i < 2; i++) {
+      const thigh = i === 0 ? R.LeftUpLeg : R.RightUpLeg;
+      const shin = i === 0 ? R.LeftLeg : R.RightLeg;
+      const foot = i === 0 ? R.LeftFoot : R.RightFoot;
+      const ph = this.stepPhase + i * Math.PI;
+      const swing = Math.sin(ph) * 0.62 * amp;
+      let tx = swing * dirF + c * 1.15;
+      let tz = -swing * dirR * 0.45;
+      let sx = -amp * (0.12 + 0.95 * Math.max(0, Math.sin(ph + 1.1))) - c * 2.0;
+      if (this.air > 0.01) {
+        tx = THREE.MathUtils.lerp(tx, i === 0 ? 0.75 : 0.25, this.air);
+        sx = THREE.MathUtils.lerp(sx, i === 0 ? -1.15 : -0.55, this.air);
+        tz *= 1 - this.air;
+      }
+      if (this.leanS > 0.01) {
+        tx = THREE.MathUtils.lerp(tx, i === 0 ? 1.45 : 0.55, this.leanS);
+        sx = THREE.MathUtils.lerp(sx, i === 0 ? -0.1 : -1.9, this.leanS);
+      }
+      rotateAxis(thigh, right, tx);
+      rotateAxis(thigh, forward, tz);
+      rotateAxis(shin, right, sx);
+      rotateAxis(foot, right, -(tx + sx) * 0.75);
+    }
+
+    // Spine: aim pitch, crouch/sprint lean, breathing, recoil.
+    const lean = c * 0.25 + this.sprintS * 0.18 - this.leanS * 0.5;
+    const share = [0.34, 0.4, 0.26];
+    for (let i = 0; i < this.spine.length; i++) {
+      const ang = pitch * share[i] + lean * (i === 2 ? -0.6 : 0.5) + (i === 1 ? this.recoil * 0.07 : 0);
+      rotateAxis(this.spine[i], right, ang);
+    }
+
+    // Weapon: held at the shoulder pocket, pointing where the player aims; low-ready when
+    // sprinting, dipped while reloading. Hands are solved onto it.
+    const reloading = p.reload >= 0;
+    if (reloading && this.reloadClock < 0) this.reloadClock = 0;
+    if (!reloading) this.reloadClock = -1;
+    else this.reloadClock += dt;
+    const rp = reloading ? Math.min(1, this.reloadClock / WEAPONS[p.weapon].reloadTime) : 0;
+    const rdip = reloading ? Math.sin(Math.PI * Math.min(1, rp * 1.1)) : 0;
+    const isPistol = p.weapon === "sting";
+    const chest = this.spine[1] ?? R.Spine;
+    const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
+    if (chest && gun && R.RightArm && R.RightForeArm && R.RightHand && R.LeftArm && R.LeftForeArm && R.LeftHand) {
+      this.root.updateWorldMatrix(true, false);
+      chest.updateWorldMatrix(true, false);
+      const chestW = new THREE.Vector3().setFromMatrixPosition(chest.matrixWorld);
+      const pivot = this.root.worldToLocal(chestW.clone()).add(_v3.set(0, 0.12, 0)); // shoulder line, avatar space
+      const sprint = this.sprintS * (1 - this.adsS);
+      const hold = isPistol ? new THREE.Vector3(0.03, 0.12 + this.adsS * 0.08, -0.48) : new THREE.Vector3(0.1 - this.adsS * 0.08, 0.06 + this.adsS * 0.08, -0.36);
+      hold.y -= sprint * 0.14 + rdip * 0.08;
+      hold.z += this.recoil * 0.035 + sprint * 0.1;
+      const aimQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch - sprint * 0.75 - rdip * 0.3 + this.recoil * 0.05, sprint * 0.55, sprint * 0.3 + rdip * 0.45, "YXZ"));
+      const gunPos = hold.clone().applyQuaternion(_q2.setFromAxisAngle(_v3.set(1, 0, 0), pitch)).add(pivot);
+      const G = new THREE.Matrix4().compose(gunPos, aimQ, _v3.set(1, 1, 1)).premultiply(this.root.matrixWorld);
+      // Right hand: place it so the hand-attached weapon lands exactly on G.
+      const handTarget = new THREE.Matrix4().copy(G).multiply(_m1.copy(gun.matrix).invert());
+      const hPos = new THREE.Vector3(),
+        hQuat = new THREE.Quaternion(),
+        hScl = new THREE.Vector3();
+      handTarget.decompose(hPos, hQuat, hScl);
+      const poleR = new THREE.Vector3(0.8, -0.6, 0.3).applyQuaternion(this.root.quaternion);
+      const poleL = new THREE.Vector3(-0.6, -0.8, 0.1).applyQuaternion(this.root.quaternion);
+      solveTwoBone(R.RightArm, R.RightForeArm, R.RightHand, hPos, poleR);
+      R.RightHand.parent!.updateWorldMatrix(true, false);
+      _pq.setFromRotationMatrix(_m1.extractRotation(R.RightHand.parent!.matrixWorld)).invert();
+      R.RightHand.quaternion.copy(_pq.multiply(hQuat));
+      // Left hand on the handguard (or the pistol's support grip); to the magwell while reloading.
+      const spec = weaponSpec(p.weapon, true);
+      const support = spec.supportGrip.clone();
+      if (reloading && !isPistol) support.lerp(_v3.set(0, -0.12, -0.08), Math.sin(Math.PI * Math.min(1, rp * 1.2)));
+      const leftTarget = support.applyMatrix4(G);
+      solveTwoBone(R.LeftArm, R.LeftForeArm, R.LeftHand, leftTarget, poleL);
+    }
+    if (gun) {
+      gun.updateWorldMatrix(true, false);
+      this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gun.matrixWorld);
+    }
+  }
+
+  /** No death clip: the body topples back (or forward) at the hips and settles. */
+  private proceduralDeath() {
+    const t = Math.min(1, this.deathT / 0.55);
+    if (this.deathT <= 1 / 30) this.deathDir = Math.random() < 0.5 ? 1 : -1;
+    const e = 1 - (1 - t) * (1 - t);
+    const fall = this.deathDir * 1.45 * e;
+    this.model.quaternion.setFromAxisAngle(_v3.set(1, 0, 0), fall).multiply(_q1.setFromAxisAngle(_v2.set(0, 1, 0), Math.PI));
+    this.model.position.set(0, 0.08 * e, 0);
   }
 
   private dieUpdate(dt: number) {
