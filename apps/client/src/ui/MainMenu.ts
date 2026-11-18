@@ -194,7 +194,7 @@ export class MainMenu {
     return h(
       "div",
       { class: "panel" },
-      h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Choose map"), h("p", null, "Offline against bots. Red spawns west, blue east.")), h("span", { class: "tag" }, "Offline")),
+      h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Choose map"), h("p", null, "Offline against bots. Each team spawns on its own side of the map.")), h("span", { class: "tag" }, "Offline")),
       h(
         "div",
         { class: "panel-body" },

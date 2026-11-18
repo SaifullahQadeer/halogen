@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tree Baker</title>
+    <style>
+      body { margin: 0; padding: 16px; background: #15171a; color: #d8dde3; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+      button { font: inherit; padding: 6px 14px; margin-bottom: 12px; cursor: pointer; }
+      pre { white-space: pre-wrap; }
+      canvas { max-width: 100%; background: #333; }
+    </style>
+  </head>
+  <body>
+    <h3>HALOGEN tree impostor baker (dev only)</h3>
+    <p>Renders the scanned firs in <code>assets-src/polyhaven/fir_tree_01</code> from 8 sides into <code>public/textures/fir_atlas_*.webp</code>.</p>
+    <button id="bake">Bake</button>
+    <pre id="log"></pre>
+    <script type="module" src="/src/tools/treeBake.ts"></script>
+  </body>
+</html>

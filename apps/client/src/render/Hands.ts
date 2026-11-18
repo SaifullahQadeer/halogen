@@ -42,7 +42,7 @@ export const buildHands = (id: WeaponId): THREE.Mesh => {
     k.capsule(onGrip(g, ang, -0.016, y, -0.03), onGrip(g, ang, -0.022, y, -0.006), 0.0085, GLOVE_PAD);
   }
   // Index finger on the trigger, thumb wrapped over the left side.
-  const trig: V3 = [g.x, g.y + 0.04, g.z - 0.05];
+  const trig: V3 = spec.trigger ? [spec.trigger.x, spec.trigger.y, spec.trigger.z] : [g.x, g.y + 0.04, g.z - 0.05];
   k.capsule(onGrip(g, ang, 0.022, 0.035, -0.004), add(trig, [0.012, 0.0, 0.005]), 0.009, GLOVE);
   k.capsule(add(trig, [0.012, 0.0, 0.005]), add(trig, [-0.002, -0.004, -0.004]), 0.0085, GLOVE_PAD);
   k.capsule(onGrip(g, ang, -0.012, 0.03, 0.03), onGrip(g, ang, -0.024, 0.045, -0.012), 0.0105, GLOVE);

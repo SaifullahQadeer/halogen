@@ -6,9 +6,11 @@ import { defineConfig, type Plugin } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Dev-only asset tools for the character converter (`/tools/operator.html`):
- * lists and serves the raw Mixamo FBX files from `assets-src/mixamo` (never
- * shipped) and writes converted GLB/JSON into `public/models`.
+ * Dev-only asset tools for the converters (`/tools/operator.html`,
+ * `/tools/trees.html`): lists and serves the raw Mixamo FBX files from
+ * `assets-src/mixamo` and Poly Haven sources from `assets-src/polyhaven` (never
+ * shipped), and writes converted GLB/JSON into `public/models` and baked
+ * textures into `public/textures`.
  */
 const assetTools = (): Plugin => ({
   name: "halogen-asset-tools",
@@ -44,6 +46,24 @@ const assetTools = (): Plugin => ({
       if (req.method === "GET" && url === "/mixamo/textures") {
         const dir = path.join(src, "textures");
         return send(200, JSON.stringify({ files: fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.(png|jpe?g)$/i.test(f)) : [] }));
+      }
+      // Poly Haven / Sketchfab sources (assets-src) for the tree baker and gun converter.
+      const ph = /^\/((?:polyhaven|sketchfab)\/(?:[a-z0-9_.-]+\/)*[a-z0-9_.-]+\.(gltf|glb|bin|jpe?g|png))$/i.exec(url);
+      if (req.method === "GET" && ph && !ph[1].includes("..")) {
+        const file = path.join(here, "../../assets-src", ph[1]);
+        if (!fs.existsSync(file)) return send(404, "{}");
+        res.setHeader("Content-Type", /gltf$/i.test(file) ? "model/gltf+json" : /bin$/i.test(file) ? "application/octet-stream" : /png$/i.test(file) ? "image/png" : "image/jpeg");
+        return fs.createReadStream(file).pipe(res);
+      }
+      const texOut = /^\/textures\/([a-z0-9_-]+\.(webp|png|jpg))$/i.exec(url);
+      if (req.method === "POST" && texOut) {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          fs.writeFileSync(path.resolve(here, "public/textures", texOut[1]), Buffer.concat(chunks));
+          send(200, JSON.stringify({ ok: true }));
+        });
+        return;
       }
       const thumb = /^\/maps\/([a-z0-9_-]+\.jpg)$/i.exec(url);
       if (req.method === "POST" && thumb) {

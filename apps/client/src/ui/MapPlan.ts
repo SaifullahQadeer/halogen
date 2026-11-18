@@ -27,6 +27,7 @@ export const mapPlan = (map: MapDef, w = 400, h = 200): string => {
     maxZ = Math.max(maxZ, s.pos.z);
   }
   for (const b of map.boxes) {
+    if (b.hidden) continue;
     if (b.collide === false || b.size[0] > 40 || b.size[2] > 40 || b.size[1] < 0.4) continue;
     if (Math.abs(b.pos[0]) > map.halfSize - 1 || Math.abs(b.pos[2]) > map.halfSize - 1) continue;
     minX = Math.min(minX, b.pos[0] - b.size[0] / 2);
@@ -76,6 +77,7 @@ export const mapPlan = (map: MapDef, w = 400, h = 200): string => {
     g.restore();
   }
   for (const cy of map.cylinders ?? []) {
+    if (cy.hidden) continue;
     if (cy.collide === false) continue;
     g.fillStyle = "rgba(255,170,110,0.5)";
     g.beginPath();

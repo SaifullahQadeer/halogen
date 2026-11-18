@@ -64,7 +64,15 @@ const addWorldVariation = (m: THREE.MeshStandardMaterial) => {
     shader.uniforms.halAOExt = ambientUniforms.halAOExt;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vHalWorld;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvHalWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vHalWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+vHalWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#endif`,
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
@@ -91,6 +99,7 @@ export class MaterialLibrary {
   readonly tex: TextureLibrary;
   private surfaces = new Map<MaterialId, SurfaceDef>();
   private drumSurface: SurfaceDef | null = null;
+  private scanSurfaces: SurfaceDef[] = [];
 
   constructor(anisotropy: number) {
     this.tex = new TextureLibrary(anisotropy);
@@ -101,6 +110,7 @@ export class MaterialLibrary {
     const s = new Set<THREE.Material>();
     for (const d of this.surfaces.values()) s.add(d.material);
     if (this.drumSurface) s.add(this.drumSurface.material);
+    for (const r of this.scanSurfaces) s.add(r.material);
     return s;
   }
 
@@ -110,6 +120,22 @@ export class MaterialLibrary {
       s = this.create(id);
       this.surfaces.set(id, s);
     }
+    return s;
+  }
+
+  /**
+   * Material for scanned model `i` (UV-mapped photo colour + normal map;
+   * a neutral stone fallback when the textures are missing). Instanced.
+   */
+  scan(i: number): SurfaceDef {
+    const hit = this.scanSurfaces[i];
+    if (hit) return hit;
+    const tx = this.tex.photo(`scan_${i}` as PhotoId);
+    if (tx) for (const t of [tx.map, tx.normalMap, tx.roughnessMap]) if (t) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const s = tx
+      ? this.std({ map: tx.map, normalMap: tx.normalMap, roughnessMap: tx.roughnessMap, roughness: tx.roughnessMap ? 1 : 0.9, metalness: 0 }, 1)
+      : this.std({ color: 0x7a746b, roughness: 0.92, metalness: 0, flatShading: true }, 1);
+    this.scanSurfaces[i] = s;
     return s;
   }
 
@@ -171,6 +197,12 @@ export class MaterialLibrary {
         return this.photoStd(tint("weathered_planks", 0xd8b98a, 0.3, 1.7), 1.0);
       case "woodFrame":
         return this.photoStd(tint("weathered_planks", 0xb28c5c, 0.4, 1.25), 1.0);
+      case "dirt":
+        return this.photoStd(tint("dry_ground_rocks", 0x9a8b74, 0.5, 1.0), 4.5);
+      case "padBlue":
+        return this.photoStd(tint("concrete_floor_worn_001", 0x4f7fc0, 0.25, 1.05), 3.2);
+      case "padRed":
+        return this.photoStd(tint("concrete_floor_worn_001", 0xc0574f, 0.25, 1.05), 3.2);
       default:
         return null;
     }
@@ -275,6 +307,12 @@ export class MaterialLibrary {
         const tx = t.grating();
         return this.std({ map: tx.map, normalMap: tx.normalMap, roughness: 0.6, metalness: 0.6 }, 0.5, false);
       }
+      case "dirt":
+        return this.std({ color: 0x8a7558, roughness: 1, metalness: 0 }, 4);
+      case "padBlue":
+        return this.std({ color: 0x3f6aa6, roughness: 0.9, metalness: 0 }, 3);
+      case "padRed":
+        return this.std({ color: 0xa8483f, roughness: 0.9, metalness: 0 }, 3);
       case "glowOrange":
       case "glowTeal": {
         const color = id === "glowOrange" ? 0xff7a2e : 0x3fe0d0;

@@ -4,6 +4,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { worldNoise } from "./Materials";
 import { worldUvBox } from "./MapView";
 import type { TextureLibrary } from "./Textures";
+import { BackdropLibrary } from "./Backdrop";
+import { buildForest } from "./Trees";
 
 /** Late-afternoon palette: clear blue overhead, warm haze at the horizon. */
 export const SKY = {
@@ -96,7 +98,9 @@ export const buildEnvironment = (renderer: THREE.WebGLRenderer, scene: THREE.Sce
   root.name = "env";
   scene.add(root);
   const sunDir = new THREE.Vector3(map.sunDir.x, map.sunDir.y, map.sunDir.z).normalize();
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 48, 24), skyMaterial(sunDir));
+  // Wild maps: a photographed mountain valley; otherwise the procedural sky.
+  const photo = map.theme === "wild" ? BackdropLibrary.material("alps_field", sunDir) : null;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 48, 24), photo ?? skyMaterial(sunDir));
   sky.frustumCulled = false;
   // Drawn after opaque geometry: at depth 1.0 it only shades uncovered pixels (early-Z).
   sky.renderOrder = 1000;
@@ -135,7 +139,7 @@ export const buildEnvironment = (renderer: THREE.WebGLRenderer, scene: THREE.Sce
   sun.shadow.normalBias = 0.035;
   root.add(sun, sun.target);
 
-  const plumes = buildSkyline(root, map, tex);
+  const plumes = map.theme === "wild" ? buildWilds(root, map, sunDir, sun.color.clone().multiplyScalar(sun.intensity)) : buildSkyline(root, map, tex);
   const skyU = (sky.material as THREE.ShaderMaterial).uniforms;
   const plumeU = (plumes.material as THREE.ShaderMaterial).uniforms;
   return {
@@ -146,7 +150,7 @@ export const buildEnvironment = (renderer: THREE.WebGLRenderer, scene: THREE.Sce
     plumes,
     envMap,
     update(time: number) {
-      skyU.uTime.value = time;
+      if (skyU.uTime) skyU.uTime.value = time;
       plumeU.uTime.value = time;
     },
   };
@@ -325,6 +329,20 @@ const buildSkyline = (scene: THREE.Object3D, map: MapDef, tex: TextureLibrary): 
   // Only the tallest few stacks are still working.
   tops.sort((a, b) => b.y - a.y);
   const plumes = buildPlumes(tops.slice(0, 5));
+  scene.add(plumes);
+  return plumes;
+};
+
+/**
+ * Wild backdrop: the photographic valley (sky sphere, see Backdrop.ts) and
+ * billboarded scanned firs from `map.trees` (Trees.ts). Returns an empty,
+ * hidden plume mesh so the rig keeps one shape.
+ */
+const buildWilds = (scene: THREE.Object3D, map: MapDef, sunDir: THREE.Vector3, sunColor: THREE.Color): THREE.Mesh => {
+  const forest = buildForest(map, sunDir, sunColor);
+  if (forest) scene.add(forest);
+  const plumes = buildPlumes([]);
+  plumes.visible = false;
   scene.add(plumes);
   return plumes;
 };

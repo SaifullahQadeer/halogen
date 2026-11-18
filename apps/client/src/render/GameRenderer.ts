@@ -45,6 +45,8 @@ const PROFILES: Record<Quality, QualityProfile> = {
 
 /** Layer for things that must not write depth in the pre-pass (transparent FX, sky). */
 export const FX_LAYER = 1;
+/** Rigged operators: drawn in the colour pass and into sun shadows, skipped by the depth pre-pass. */
+export const AVATAR_LAYER = 2;
 
 /**
  * Opaque depth pre-pass + colour pass. On fill-limited GPUs this cuts
@@ -168,6 +170,7 @@ export class GameRenderer {
     this.materials = new MaterialLibrary(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
     this.gpu = new GpuTimer(this.renderer.getContext() as WebGL2RenderingContext);
     this.camera.layers.enable(FX_LAYER);
+    this.camera.layers.enable(AVATAR_LAYER);
     this.scene.add(this.camera);
     this.scene.add(this.effects.group);
     this.effects.group.traverse((o) => o.layers.set(FX_LAYER));
@@ -190,6 +193,7 @@ export class GameRenderer {
     this.mapView = null;
     this.effects.clear();
     this.env = buildEnvironment(this.renderer, this.scene, map, this.materials.tex);
+    this.env.sun.shadow.camera.layers.enable(AVATAR_LAYER);
     this.env.sky.layers.set(FX_LAYER);
     this.env.plumes.layers.set(FX_LAYER);
     this.mapView = new MapView(map, this.materials);

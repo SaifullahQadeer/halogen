@@ -8,6 +8,10 @@ import { Settings } from "../core/Settings";
 import { ClientGame } from "../game/ClientGame";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import { OperatorLibrary } from "../render/RiggedAvatar";
+import { ScanLibrary } from "../render/Scans";
+import { TreeLibrary } from "../render/Trees";
+import { BackdropLibrary } from "../render/Backdrop";
+import { GunLibrary } from "../render/GunAssets";
 import { TextureLibrary } from "../render/Textures";
 import { GameRenderer } from "../render/GameRenderer";
 import { OnlineService } from "../net/OnlineService";
@@ -80,6 +84,7 @@ export class App {
       await this.gfx.materials.tex.preloadPhotos((f) => {
         bar.style.width = `${Math.round((0.4 + f * 0.1) * 100)}%`;
       });
+      await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load()]);
       await progress(0.5, "Generating materials & map");
       if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "kiln"));
       this.map = getMap(this.settings.data.match.mapId);
@@ -90,7 +95,7 @@ export class App {
       // Rigged operators (Mixamo GLBs) when installed; the procedural ones otherwise.
       const lib = await OperatorLibrary.load().catch((e) => (console.warn("operators:", e), null));
       const samples = Array.from({ length: Math.max(1, lib?.variants.length ?? 1) }, (_, i) => createCombatant(`warmup${i}`, 0x3fe0d0, true));
-      if (lib && !lib.animated) samples.push(createCombatant("warmup-proc", 0x3fe0d0)); // matches use the procedural operator
+      if (lib) samples.push(createCombatant("warmup-match", 0x3fe0d0)); // matches draw the light LOD (its own shader variant)
       await this.gfx.warmup(samples.map((s) => s.root));
       // Keep the samples' materials alive: disposing them would release the compiled
       // skinned-operator programs and the first real avatar would recompile mid-match.
@@ -133,7 +138,8 @@ export class App {
           const out: Record<string, number> = {};
           const prev = this.map.id;
           this.stage?.hide(true);
-          for (const id of Object.keys(MAPS)) {
+          // Only the maps named in `views` (all maps, at their showcase view, when none are).
+          for (const id of Object.keys(Object.keys(views).length ? views : MAPS)) {
             await this.switchMap(id);
             const v = views[id] ?? { pos: [this.map.showcase[0].pos.x, this.map.showcase[0].pos.y, this.map.showcase[0].pos.z], look: [this.map.showcase[0].look.x, this.map.showcase[0].look.y, this.map.showcase[0].look.z] };
             const cam = this.gfx.camera;

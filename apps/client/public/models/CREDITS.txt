@@ -1,0 +1,20 @@
+3D models used in HALOGEN
+
+Operator character
+- "S.W.A.T. Operator - Remastered" by SpatialNeglect (Sketchfab), Sketchfab Free Standard licence.
+  Animations: Mixamo (Adobe), used under the Mixamo terms (converted, not redistributed raw).
+
+Weapons (converted: simplified, re-oriented, textures resized)
+- Vanta: "M4 Carbine" by SINNIK (@sinnik), https://sketchfab.com/3d-models/m4-carbine-b516a8416b1044a7839b4a89dc24ca38
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Breaker: "Remington 870 Police Magnum 12 Gauge Shotgun" by 8sianDude (@haoliu95),
+  https://sketchfab.com/3d-models/remington-870-police-magnum-12-gauge-shotgun-eea11de7e9d24b6683962b8388c319eb
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Ravager: "KOMRAD 12 SAIGA 12" by Danya (@dsamuta), https://sketchfab.com/3d-models/komrad-12-saiga-12-2bd3f94f5ba34188a7dfb02fe45445c1
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Lance: "bolt_action_rifle_7_62" from Poly Haven (https://polyhaven.com), CC0.
+- Sting: "service_pistol" from Poly Haven (https://polyhaven.com), CC0.
+
+Map props and nature (Poly Haven, CC0): rock_face_01, rock_face_02, rock_07, wooden_crate_02,
+barrel_03, Barrel_01, fir_tree_01 (baked into impostor textures), alps_field HDRI (backdrop).
+See textures/CREDITS.txt for surface textures.

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gun Converter</title>
+    <style>
+      body { margin: 0; padding: 16px; background: #15171a; color: #d8dde3; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+      button { font: inherit; padding: 6px 14px; margin: 0 8px 12px 0; cursor: pointer; }
+      pre { white-space: pre-wrap; }
+      canvas { display: block; max-width: 100%; }
+    </style>
+  </head>
+  <body>
+    <h3>HALOGEN gun converter (dev only)</h3>
+    <p>Reads the sources listed in <code>src/render/GunAssets.ts</code>, writes <code>public/models/gun-&lt;id&gt;(-lod).glb</code>.</p>
+    <button id="convert">Convert all</button>
+    <pre id="log"></pre>
+    <script type="module" src="/src/tools/gunConvert.ts"></script>
+  </body>
+</html>

@@ -4,3 +4,10 @@ Downloaded at 1K: <id>_diff.jpg (colour), <id>_nor.jpg (OpenGL normal), <id>_rou
 concrete_floor_worn_001, concrete_wall_008, precast_concrete_wall, red_brick_03,
 worn_corrugated_iron, container_side, weathered_planks, metal_plate,
 green_metal_rust, rusty_metal_02, painted_metal_shutter
+
+Also from Poly Haven (CC0):
+- dry_ground_rocks (ground texture set).
+- scan_<i>_* and models/scans.glb: rock_face_01, rock_face_02, rock_07, wooden_crate_02,
+  barrel_03, Barrel_01 (simplified, textures resized to 1K/512).
+- backdrop_alps_field_*: the "alps_field" HDRI (tonemapped JPG, cropped and resized).
+- fir_atlas_*: impostor renders of the "fir_tree_01" model.

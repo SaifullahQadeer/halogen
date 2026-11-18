@@ -3,8 +3,10 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { WEAPONS, type PlayerSnapshot, type WeaponId } from "@halogen/shared";
 import { ambientApply, ambientParsGLSL, ambientUniforms } from "./AmbientField";
+import { AVATAR_LAYER } from "./GameRenderer";
 import { surfaceMaterial } from "./Kit";
 import { weaponGeometry, weaponSpec } from "./WeaponModels";
+import { GunLibrary } from "./GunAssets";
 
 /**
  * Rigged, skeletal-animated operators from Mixamo assets (converted by
@@ -43,7 +45,7 @@ interface Manifest {
   animHipsY: number;
   animFrame?: HipsFrame | null;
   clips: Partial<Record<ClipKey, number>>;
-  characters: { file: string; name: string; hipsY: number; frame?: HipsFrame | null }[];
+  characters: { file: string; lod?: string; name: string; hipsY: number; frame?: HipsFrame | null }[];
 }
 
 const LOCO: ClipKey[] = ["idle", "walk", "walkBack", "strafeL", "strafeR", "run", "sprint", "crouchIdle", "crouchWalk"];
@@ -68,6 +70,8 @@ const damp = (a: number, b: number, r: number, dt: number) => a + (b - a) * (1 -
 interface Variant {
   name: string;
   scene: THREE.Group;
+  /** Lighter in-match model on the same skeleton (falls back to `scene`). */
+  lod: THREE.Group | null;
   lower: Map<ClipKey, THREE.AnimationClip>;
   upper: Map<ClipKey, THREE.AnimationClip>;
   full: Map<ClipKey, THREE.AnimationClip>;
@@ -276,7 +280,9 @@ export class OperatorLibrary {
       const gltf = await loader.loadAsync(base + ch.file);
       tick();
       const scene = gltf.scene;
-      scene.traverse((o) => {
+      const lod = ch.lod ? (await loader.loadAsync(base + ch.lod).catch(() => null))?.scene ?? null : null;
+      for (const sc of lod ? [scene, lod] : [scene])
+      sc.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         m.castShadow = m.receiveShadow = true;
@@ -305,7 +311,7 @@ export class OperatorLibrary {
         upper.set(k, upper.get(alt)!);
       }
       const { grip, band, unit } = calibrate(scene, full.get("idle"));
-      lib.variants.push({ name: ch.name, scene, lower, upper, full, grip, band, unit });
+      lib.variants.push({ name: ch.name, scene, lod, lower, upper, full, grip, band, unit });
     }
     OperatorLibrary.current = lib;
     return lib;
@@ -367,7 +373,9 @@ export class RiggedAvatar {
   private readonly death: THREE.AnimationAction | null;
   private readonly weights = new Map<ClipKey, number>();
   private readonly dissolve = { value: 0 };
-  private readonly weapons = new Map<WeaponId, THREE.Mesh>();
+  private readonly weapons = new Map<WeaponId, THREE.Object3D>();
+  /** Scanned guns use their own textured materials (no dissolve): hidden as the body dissolves. */
+  private readonly scannedGuns = new Set<WeaponId>();
   private readonly weaponMat: THREE.MeshStandardMaterial;
   private readonly weaponDissolve: { value: number };
   private readonly materials: THREE.Material[] = [];
@@ -379,6 +387,7 @@ export class RiggedAvatar {
   private idlePhase = Math.random();
   private air = 0;
   private jumpT = -1;
+  private lastJumpT = 0.5;
   private wasGrounded = true;
   private reloadW = 0;
   private reloadClock = -1;
@@ -405,9 +414,11 @@ export class RiggedAvatar {
     readonly id: string,
     color: number,
     lib: OperatorLibrary,
+    showcase = false,
   ) {
     const v = (this.variant = lib.variants[variantSeq++ % lib.variants.length]);
-    this.model = cloneSkinned(v.scene);
+    // Matches draw the light LOD; the lobby close-up gets the full-detail model.
+    this.model = cloneSkinned(showcase || !v.lod ? v.scene : v.lod);
     this.model.rotation.y = Math.PI; // Mixamo faces +Z; the game's forward is -Z
     this.root.add(this.model);
     const cache = new Map<THREE.Material, THREE.Material>();
@@ -460,7 +471,16 @@ export class RiggedAvatar {
     this.weaponDissolve = this.weaponMat.userData.dissolve;
     const hand = findBone(this.model, "RightHand");
     for (const wid of Object.keys(WEAPONS) as WeaponId[]) {
-      const mesh = new THREE.Mesh(weaponGeo(wid), this.weaponMat);
+      // Scanned model when converted (lobby close-up: the full first-person model; matches: the LOD).
+      const scanned = GunLibrary.guns.get(wid);
+      if (scanned) this.scannedGuns.add(wid);
+      const mesh: THREE.Object3D = scanned && showcase ? scanned.fp.clone() : new THREE.Mesh(scanned ? scanned.lod : weaponGeo(wid), this.weaponMat);
+      if (scanned && showcase)
+        mesh.traverse((o) => {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        });
+      else this.scannedGuns.delete(wid); // the LOD uses weaponMat, which dissolves with the body
       mesh.matrixAutoUpdate = false;
       mesh.matrix.copy(v.grip.get(wid) ?? new THREE.Matrix4());
       mesh.castShadow = true;
@@ -479,7 +499,12 @@ export class RiggedAvatar {
       band.matrix.copy(v.band).multiply(new THREE.Matrix4().makeScale(0.058 * s, 0.07 * s, 0.058 * s));
       arm.add(band);
     }
-    this.root.traverse((o) => (o.userData.avatarId = id));
+    // Own layer: skinned operators skip the opaque depth pre-pass (one fewer skinning pass);
+    // the colour pass and the sun's shadow camera still include AVATAR_LAYER.
+    this.root.traverse((o) => {
+      o.userData.avatarId = id;
+      o.layers.set(AVATAR_LAYER);
+    });
     this.setWeapon("vanta");
   }
 
@@ -510,6 +535,7 @@ export class RiggedAvatar {
     if (this.deathT >= 0) {
       this.deathT = -1;
       this.dissolve.value = this.weaponDissolve.value = 0;
+      if (this.currentWeapon) this.weapons.get(this.currentWeapon)!.visible = true;
       this.root.visible = true;
       this.death?.stop();
       this.model.quaternion.setFromAxisAngle(_v3.set(0, 1, 0), Math.PI);
@@ -529,12 +555,13 @@ export class RiggedAvatar {
     const fwd = -(sy * vx + cy * vz);
     const side = cy * vx - sy * vz;
     const moving = THREE.MathUtils.smoothstep(speed, 0.25, 1.4);
-    const crouched = p.crouch > 0.5 || p.sliding;
+    // Crouch blends continuously between the standing and crouched sets (a hard switch at
+    // half-crouch snapped the legs ~20 cm in one frame).
+    const cw = p.sliding ? 1 : THREE.MathUtils.smoothstep(p.crouch, 0.15, 0.85);
     const target: Partial<Record<ClipKey, number>> = {};
-    if (crouched) {
-      target.crouchIdle = 1 - moving * (p.sliding ? 0 : 1);
-      target.crouchWalk = p.sliding ? 0 : moving;
-    } else {
+    target.crouchIdle = cw * (1 - moving * (p.sliding ? 0 : 1));
+    target.crouchWalk = cw * (p.sliding ? 0 : moving);
+    {
       let wF = Math.max(0, fwd),
         wB = Math.max(0, -fwd),
         wR = Math.max(0, side),
@@ -545,13 +572,14 @@ export class RiggedAvatar {
       wR /= sum;
       wL /= sum;
       const fast = THREE.MathUtils.smoothstep(speed, 2.6, 4.6);
-      target.idle = 1 - moving;
-      target.sprint = p.sprinting ? wF * moving : 0;
-      target.run = p.sprinting ? 0 : wF * moving * fast;
-      target.walk = p.sprinting ? 0 : wF * moving * (1 - fast);
-      target.walkBack = wB * moving;
-      target.strafeR = wR * moving;
-      target.strafeL = wL * moving;
+      const st = 1 - cw;
+      target.idle = st * (1 - moving);
+      target.sprint = st * (p.sprinting ? wF * moving : 0);
+      target.run = st * (p.sprinting ? 0 : wF * moving * fast);
+      target.walk = st * (p.sprinting ? 0 : wF * moving * (1 - fast));
+      target.walkBack = st * wB * moving;
+      target.strafeR = st * wR * moving;
+      target.strafeL = st * wL * moving;
     }
     for (const k of LOCO) this.weights.set(k, damp(this.weights.get(k) ?? 0, target[k] ?? 0, 10, dt));
 
@@ -574,6 +602,9 @@ export class RiggedAvatar {
     if (!p.grounded && this.wasGrounded && p.vel.y > 2) this.jumpT = 0.22;
     if (p.grounded) this.jumpT = -1;
     else if (this.jumpT >= 0 && jc) this.jumpT = Math.min(0.58, this.jumpT + dt / jc.duration);
+    // While the jump fades out after landing, hold the last flight pose (not a fresh one).
+    if (this.jumpT >= 0) this.lastJumpT = this.jumpT;
+    else if (!p.grounded) this.lastJumpT = 0.5;
     this.wasGrounded = p.grounded;
     this.air = damp(this.air, p.grounded || p.sliding ? 0 : 1, 12, dt);
 
@@ -605,7 +636,7 @@ export class RiggedAvatar {
     }
     const jl = this.lower.get("jump"),
       ju = this.upper.get("jump");
-    const jt = (this.jumpT >= 0 ? this.jumpT : 0.5) * (jc?.duration ?? 1);
+    const jt = (this.jumpT >= 0 ? this.jumpT : this.lastJumpT) * (jc?.duration ?? 1);
     if (jl) {
       jl.setEffectiveWeight(this.air);
       jl.time = jt;
@@ -801,6 +832,7 @@ export class RiggedAvatar {
     this.deathT += dt;
     this.dissolve.value = this.deathT > 1.7 ? Math.min(1, (this.deathT - 1.7) / 0.8) : 0;
     this.weaponDissolve.value = this.dissolve.value;
+    for (const id of this.scannedGuns) if (id === this.currentWeapon) this.weapons.get(id)!.visible = this.dissolve.value < 0.35;
     this.root.visible = this.dissolve.value < 1;
   }
 

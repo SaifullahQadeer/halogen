@@ -35,7 +35,10 @@ export type MaterialId =
   | "shutter"
   | "precast"
   | "rustMetal"
-  | "railYellow";
+  | "railYellow"
+  | "dirt"
+  | "padBlue"
+  | "padRed";
 
 /** Oriented box — the only collision primitive used by maps. */
 export interface BoxDef {
@@ -50,6 +53,8 @@ export interface BoxDef {
   collide?: boolean;
   /** Shadow casting (default true). */
   shadow?: boolean;
+  /** Collider only, never drawn (perimeter walls, hulls inside scanned rocks). */
+  hidden?: boolean;
 }
 
 /** Solid cylinder between two points (drums, pipes, bollards). */
@@ -62,6 +67,8 @@ export interface CylinderDef {
   collide?: boolean;
   /** Shadow casting (default true). */
   shadow?: boolean;
+  /** Collider only, never drawn (a scanned model provides the visual). */
+  hidden?: boolean;
 }
 
 export type DecalKind = "oil" | "crack" | "drain" | "line" | "puddle" | "tyre" | "scorch" | "manhole" | "stencilA" | "stencilB" | "arrow" | "grime";
@@ -97,6 +104,39 @@ export interface LampDef {
   light?: boolean;
 }
 
+/**
+ * Scanned model indices (Poly Haven, CC0): order of apps/client/scripts/build-scans.ts.
+ * Each model is normalised to a unit box, so `ScanDef.size` is its world size.
+ */
+export const SCAN = {
+  cliffA: 0, // rock_face_01: 4.9 × 3.6 × 3.8 m source
+  cliffB: 1, // rock_face_02
+  boulder: 2, // rock_07 (elongated, ~1 : 0.86 : 1.9)
+  crate: 3, // wooden_crate_02: 0.53 × 0.46 × 1.16 m
+  drumBlue: 4, // barrel_03: 0.63 × 0.93 m
+  drumRed: 5, // Barrel_01: 0.56 × 0.88 m
+} as const;
+
+/**
+ * Scanned model placement (client visual, instanced). Its collider is a
+ * separate hidden box or cylinder in `boxes`/`cylinders`, added by the map.
+ */
+export interface ScanDef {
+  /** Model index (see `SCAN`). */
+  model: number;
+  /** Base centre (bottom of the rock), world space. */
+  pos: [number, number, number];
+  /** Full extents the normalised model is scaled to. */
+  size: [number, number, number];
+  yaw: number;
+}
+
+/** Conifer (client visual, instanced, no collider: placed outside the playable area). */
+export interface TreeDef {
+  pos: [number, number, number];
+  height: number;
+}
+
 export interface MapDef {
   id: string;
   name: string;
@@ -106,6 +146,12 @@ export interface MapDef {
   boxes: BoxDef[];
   cylinders?: CylinderDef[];
   decals?: DecalDef[];
+  scans?: ScanDef[];
+  trees?: TreeDef[];
+  /** Backdrop: industrial skyline (default) or wild mountains and forest. */
+  theme?: "industrial" | "wild";
+  /** Which half the red team spawns in (team modes). Default west. */
+  redSide?: "west" | "east";
   spawns: SpawnDef[];
   lamps: LampDef[];
   /** Direction *towards* the sun (normalised). */

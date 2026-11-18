@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { WeaponId } from "@halogen/shared";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Kit, SURF, surfaceMaterial } from "./Kit";
+import { GUN_ASSETS, GunLibrary } from "./GunAssets";
 
 /**
  * Realistic procedural firearms. Silhouettes come from extruded side
@@ -24,6 +25,8 @@ export interface WeaponSpec {
   ejectPort: THREE.Vector3;
   /** Grip angle (radians, rotation about X) for hand posing. */
   gripAngle: number;
+  /** Front of the trigger (index finger target); default: derived from the grip. */
+  trigger?: THREE.Vector3;
 }
 
 export interface WeaponModel extends Omit<WeaponSpec, "kit"> {
@@ -250,9 +253,28 @@ const BUILDERS: Record<WeaponId, (low?: boolean) => WeaponSpec> = { vanta: rifle
 
 const specCache = new Map<string, WeaponSpec>();
 export const weaponSpec = (id: WeaponId, low = false): WeaponSpec => {
-  const key = `${id}|${low}`;
+  const key = `${id}|${low}|${GunLibrary.guns.has(id)}`;
   let s = specCache.get(key);
-  if (!s) specCache.set(key, (s = BUILDERS[id](low)));
+  if (!s) {
+    s = BUILDERS[id](low);
+    // Scanned model loaded: its measured hand, sight and muzzle points replace the procedural ones.
+    const a = GUN_ASSETS[id];
+    if (a && GunLibrary.guns.has(id)) {
+      const p = a.spec;
+      s = {
+        ...s,
+        muzzle: V(...p.muzzle),
+        sightY: p.sightY,
+        adsZ: p.adsZ,
+        gripRight: V(...p.gripRight),
+        supportGrip: V(...p.supportGrip),
+        ejectPort: V(...p.ejectPort),
+        gripAngle: p.gripAngle,
+        trigger: V(...p.trigger),
+      };
+    }
+    specCache.set(key, s);
+  }
   return s;
 };
 
@@ -265,7 +287,15 @@ export const buildWeapon = (id: WeaponId): WeaponModel => {
   const root = new THREE.Group();
   root.name = `weapon:${id}`;
   const parts: Record<string, THREE.Object3D> = {};
-  for (const part of spec.kit.parts()) {
+  const scanned = GunLibrary.guns.get(id);
+  if (scanned) {
+    // Scanned model: part holders (static, mag, slide, bolt, pump) come named from the converter.
+    for (const holder of scanned.fp.clone().children) {
+      root.add(holder);
+      parts[holder.name] = holder;
+    }
+  }
+  for (const part of scanned ? [] : spec.kit.parts()) {
     const g = spec.kit.mergedPart(part);
     if (!g) continue;
     const mesh = new THREE.Mesh(g, weaponMaterial());

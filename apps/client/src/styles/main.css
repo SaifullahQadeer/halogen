@@ -2,7 +2,7 @@
 :root {
   --bg: #0a0c0f;
   --bg-2: #101319;
-  --panel: rgba(13, 16, 21, 0.78);
+  --panel: rgba(13, 16, 21, 0.88);
   --panel-solid: #11151b;
   --panel-2: rgba(22, 27, 34, 0.86);
   --line: rgba(255, 255, 255, 0.08);
@@ -245,8 +245,7 @@ button { cursor: pointer; }
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  /* No backdrop blur: over a live WebGL canvas it is re-computed every frame (costly on iGPUs). */
   box-shadow: var(--shadow);
 }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-5) var(--s-5) var(--s-4); border-bottom: 1px solid var(--line); }
@@ -406,7 +405,7 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
 .secondary-line { display: flex; align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
 
 /* ── Overlay dialogs ─────────────────────────────────────── */
-.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--s-5); background: rgba(5, 7, 9, 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade-in var(--t-fast) var(--ease); }
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--s-5); background: rgba(5, 7, 9, 0.74); animation: fade-in var(--t-fast) var(--ease); }
 .dialog { width: min(100%, 520px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; animation: rise-in var(--t-med) var(--ease); }
 .dialog.wide { width: min(100%, 760px); }
 .dialog { overflow: hidden; }
@@ -541,7 +540,7 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .dead-row td { opacity: 0.55; }
 
 /* Results */
-.results { flex-direction: column; align-items: center; justify-content: center; padding: var(--s-5); background: radial-gradient(1000px 500px at 50% 0%, rgba(255, 122, 46, 0.14), transparent 70%), rgba(6, 8, 10, 0.86); backdrop-filter: blur(8px); }
+.results { flex-direction: column; align-items: center; justify-content: center; padding: var(--s-5); background: radial-gradient(1000px 500px at 50% 0%, rgba(255, 122, 46, 0.14), transparent 70%), rgba(6, 8, 10, 0.9); }
 .results .r-title { font-family: var(--font-display); font-size: clamp(38px, 6vw, 72px); letter-spacing: 0.2em; margin: 0; }
 .results .r-title.win { color: var(--accent); text-shadow: 0 0 40px rgba(255, 122, 46, 0.45); }
 .results .r-sub { color: var(--text-2); margin: 6px 0 var(--s-5); letter-spacing: 0.08em; }

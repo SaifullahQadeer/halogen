@@ -4,13 +4,24 @@ import { field, row, segmented, slider, toggle } from "./controls";
 import { clear, escapeName, h } from "./dom";
 import { buildCrosshair } from "./Crosshair";
 
-type Tab = "gameplay" | "crosshair" | "video" | "audio" | "controls";
+type Tab = "gameplay" | "crosshair" | "video" | "audio" | "controls" | "about";
 const TABS: { id: Tab; label: string; sub: string }[] = [
   { id: "gameplay", label: "Gameplay", sub: "Aim, input, HUD" },
   { id: "crosshair", label: "Crosshair", sub: "Style and colour" },
   { id: "video", label: "Video", sub: "Quality and resolution" },
   { id: "audio", label: "Audio", sub: "Volume mix" },
   { id: "controls", label: "Controls", sub: "Key bindings" },
+  { id: "about", label: "About", sub: "Credits" },
+];
+
+/** Third-party models that require attribution (CC-BY 4.0), plus the CC0 sources. Full list: /models/CREDITS.txt. */
+const CREDITS: [string, string][] = [
+  ["Vanta — “M4 Carbine” by SINNIK", "Sketchfab · CC BY 4.0"],
+  ["Breaker — “Remington 870 Police Magnum” by 8sianDude", "Sketchfab · CC BY 4.0"],
+  ["Ravager — “KOMRAD 12 SAIGA 12” by Danya", "Sketchfab · CC BY 4.0"],
+  ["Lance, Sting, rocks, props, trees, backdrop, textures", "Poly Haven · CC0"],
+  ["Operator — “S.W.A.T. Operator - Remastered” by SpatialNeglect", "Sketchfab · Free Standard"],
+  ["Animations", "Mixamo"],
 ];
 
 /** A titled group of settings. */
@@ -22,6 +33,7 @@ const RESET_KEYS: Record<Tab, (keyof SettingsData)[]> = {
   video: ["quality", "qualityAuto", "renderScale", "dynamicResolution", "paintedStyle"],
   audio: ["masterVolume", "sfxVolume", "ambienceVolume"],
   controls: ["bindings"],
+  about: [],
 };
 
 const CROSSHAIR_COLORS = ["#ffffff", "#3fe0d0", "#ff7a2e", "#5be38f", "#ffe14d", "#ff4dd2", "#ff4d5e"];
@@ -233,6 +245,15 @@ export class SettingsPanel {
         break;
       case "controls":
         b.append(card("Key bindings", this.bindingsTable(), h("div", { class: "hint" }, "Click a binding, then press a key or mouse button. Esc cancels. Mouse wheel always cycles weapons.")));
+        break;
+      case "about":
+        b.append(
+          card(
+            "Credits",
+            ...CREDITS.map(([what, src]) => row(what, h("span", { class: "hint" }, src))),
+            h("div", { class: "hint" }, "Models were simplified and re-textured for the game. CC BY 4.0: creativecommons.org/licenses/by/4.0"),
+          ),
+        );
         break;
     }
   }

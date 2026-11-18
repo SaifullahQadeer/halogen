@@ -513,8 +513,9 @@ export class GameWorld {
         minD = Math.min(minD, d);
         if (!seen && d < 45 && this.physics.lineClear(e.eye(), eye)) seen = true;
       }
-      // Team modes: red holds the west half, blue the east.
-      const home = team >= 0 && (team === 0 ? s.pos.x < -2 : s.pos.x > 2) ? 14 : 0;
+      // Team modes: red holds the west half (or the east when the map says so), blue the other.
+      const redWest = this.map.redSide !== "east";
+      const home = team >= 0 && ((team === 0) === redWest ? s.pos.x < -2 : s.pos.x > 2) ? 14 : 0;
       const score = minD - (seen ? 25 : 0) + home + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;

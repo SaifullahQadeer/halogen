@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { BoxDef, CylinderDef, DecalKind, MapDef, MaterialId } from "@halogen/shared";
 import { ambientApply, ambientParsGLSL, ambientUniforms } from "./AmbientField";
 import type { MaterialLibrary, SurfaceDef } from "./Materials";
+import { buildScans } from "./Scans";
 
 /** Box geometry whose UVs are scaled to world metres per face. */
 export const worldUvBox = (size: [number, number, number], tile: number): THREE.BufferGeometry => {
@@ -134,8 +135,8 @@ export class MapView {
       m4.compose(new THREE.Vector3(b.pos[0], b.pos[1], b.pos[2]), q, one);
       return g.applyMatrix4(m4);
     };
-    for (const b of map.boxes) push(b.mat, b.shadow, boxGeo(b, mats.get(b.mat).tile));
-    for (const c of map.cylinders ?? []) push(c.mat, c.shadow, worldUvCylinder(c, mats.get(c.mat).tile));
+    for (const b of map.boxes) if (!b.hidden) push(b.mat, b.shadow, boxGeo(b, mats.get(b.mat).tile));
+    for (const c of map.cylinders ?? []) if (!c.hidden) push(c.mat, c.shadow, worldUvCylinder(c, mats.get(c.mat).tile));
     // Post-lamp housings join the trim bucket.
     for (const l of map.lamps) {
       if (l.kind !== "post") continue;
@@ -156,6 +157,8 @@ export class MapView {
       this.group.add(mesh);
     }
 
+    // Scanned models: part of the map group, so the ambient field bakes them.
+    for (const r of buildScans(map, mats)) this.group.add(r);
     this.buildLamps(map);
     this.buildDecals(map, mats);
     this.group.updateMatrixWorld(true);

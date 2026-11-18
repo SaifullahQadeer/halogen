@@ -154,6 +154,14 @@ export const PHOTO_SETS = [
   "green_metal_rust",
   "rusty_metal_02",
   "painted_metal_shutter",
+  "dry_ground_rocks",
+  // Scanned models' own maps (UV-mapped, not tiled): see render/Scans.ts.
+  "scan_0",
+  "scan_1",
+  "scan_2",
+  "scan_3",
+  "scan_4",
+  "scan_5",
 ] as const;
 export type PhotoId = (typeof PHOTO_SETS)[number];
 
@@ -220,7 +228,12 @@ export class TextureLibrary {
       PHOTO_SETS.map(async (id) => {
         try {
           const [map, normalMap, roughnessMap] = await Promise.all([load(`${base}${id}_diff.jpg`, true), load(`${base}${id}_nor.jpg`, false), load(`${base}${id}_rough.jpg`, false)]);
-          if (TextureLibrary.painted) {
+          // Scanned models keep their photo colour and normal map in both styles:
+          // their simplified meshes rely on it for surface detail.
+          if (TextureLibrary.painted && id.startsWith("scan_")) {
+            roughnessMap.dispose();
+            this.photos.set(id, { diff: map.image as HTMLImageElement, set: { map, normalMap } });
+          } else if (TextureLibrary.painted) {
             const canvas = paintOver(map.image as CanvasImageSource);
             for (const t of [map, normalMap, roughnessMap]) t.dispose();
             this.photos.set(id, { diff: canvas as unknown as HTMLImageElement, set: { map: finish(new THREE.CanvasTexture(canvas), true, this.anisotropy) } });

@@ -56,6 +56,8 @@ const roleOf = (file: string): ClipKey | null => {
 const TARGET_HEIGHT = 1.8;
 /** Triangle budget per character: 8 skinned operators × 3 passes must fit an Intel HD 630. */
 const TARGET_TRIANGLES = 16000;
+/** In-match LOD: 8 skinned operators × 2 passes on an iGPU. The lobby keeps the full model. */
+const MATCH_TRIANGLES = 6000;
 
 /**
  * Weld duplicate vertices, then simplify each material group with meshoptimizer
@@ -287,8 +289,8 @@ const post = async (name: string, body: BodyInit) => {
   return ((await r.json()) as { bytes: number }).bytes;
 };
 
-const exportGlb = (root: THREE.Object3D, animations: THREE.AnimationClip[]) =>
-  new GLTFExporter().parseAsync(root, { binary: true, animations, onlyVisible: false, maxTextureSize: 1024 }) as Promise<ArrayBuffer>;
+const exportGlb = (root: THREE.Object3D, animations: THREE.AnimationClip[], maxTextureSize = 1024) =>
+  new GLTFExporter().parseAsync(root, { binary: true, animations, onlyVisible: false, maxTextureSize }) as Promise<ArrayBuffer>;
 
 export const convertOperators = async (): Promise<Report> => {
   const list = (await (await fetch("/__assets/mixamo")).json()) as { files: { name: string; size: number }[] };
@@ -360,7 +362,7 @@ export const convertOperators = async (): Promise<Report> => {
     animHipsY: animHips?.position.y ?? 0,
     animFrame,
     clips: Object.fromEntries([...clips].map(([k, c]) => [k, c.duration])),
-    characters: [] as { file: string; name: string; hipsY: number; frame: HipsFrame | null }[],
+    characters: [] as { file: string; lod?: string; name: string; hipsY: number; frame: HipsFrame | null }[],
   };
 
   for (const { file, obj } of chars) {
@@ -452,7 +454,27 @@ export const convertOperators = async (): Promise<Report> => {
     const bytes = await post(out, new Blob([buf]));
     const hips = findBone(obj, "Hips");
     root.updateMatrixWorld(true);
-    manifest.characters.push({ file: out, name: file.replace(/\.fbx$/i, ""), hipsY: hips?.position.y ?? manifest.animHipsY, frame: hipsFrame(hips) });
+    const frame = hipsFrame(hips);
+    // Match LOD from the same skeleton: simplified further, normal/metal maps dropped, 512 px textures.
+    for (const mesh of meshList) {
+      if (!(mesh as THREE.SkinnedMesh).isSkinnedMesh) continue;
+      const lodGeo = await simplifySkinned(mesh, MATCH_TRIANGLES);
+      mesh.geometry.dispose();
+      mesh.geometry = lodGeo;
+      const lite = (m: THREE.Material) => {
+        const c = (m as THREE.MeshStandardMaterial).clone();
+        c.normalMap = null;
+        c.metalnessMap = null;
+        c.metalness = 0;
+        return c;
+      };
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lite) : lite(mesh.material);
+      log(`${mesh.name}: match LOD ${lodGeo.index!.count / 3} triangles`);
+    }
+    const lodOut = out.replace(/\.glb$/, "-lod.glb");
+    const lodBytes = await post(lodOut, new Blob([await exportGlb(root, [], 512)]));
+    log(`${lodOut}: ${(lodBytes / 1048576).toFixed(2)} MB`);
+    manifest.characters.push({ file: out, lod: lodOut, name: file.replace(/\.fbx$/i, ""), hipsY: hips?.position.y ?? manifest.animHipsY, frame });
     report.characters.push({ file, out, triangles: Math.round(triangles), meshes, materials: mats.size, bones, bytes });
     log(`${out}: ${Math.round(triangles)} tris, ${meshes} meshes, ${mats.size} materials, ${bones} bones, ${(bytes / 1048576).toFixed(2)} MB (scale ${s.toFixed(4)})`);
   }
