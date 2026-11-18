@@ -1,15 +1,16 @@
 /**
- * LAN hosting test: one port serves the client, /__halogen/info, matchmaking
- * and the rooms; the lobby tracks presence; arena listings carry members.
+ * Hosting test: one port serves the client, /__halogen/info, matchmaking and
+ * the rooms (what the Hostinger Preview tunnel exposes); the lobby tracks
+ * presence; arena listings carry members.
  *
- *  - GET /__halogen/info over this machine's LAN address (CORS, ServerInfo fields);
+ *  - GET /__halogen/info (CORS, ServerInfo fields, public link from HALOGEN_PUBLIC_URL);
  *  - static client: index.html (no-cache), hashed asset (immutable, gzip,
  *    HEAD, ETag → 304), MIME types, SPA fallback for navigations only, 404s,
  *    path traversal refused, "not built" page when dist is missing;
  *  - presence: 3 lobby clients incl. name sanitising, rename and leave;
  *  - RoomMeta.members follows humans joining and leaving an arena.
  *
- * Usage: tsx scripts/lan-test.ts
+ * Usage: tsx scripts/host-test.ts
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -19,7 +20,6 @@ import zlib from "node:zlib";
 import { Client, type Room } from "@colyseus/sdk";
 import { TEAM_COLORS, type PresenceEntry, type RoomMeta, type ServerInfo } from "@halogen/shared";
 import { createGameServer, DEFAULT_CLIENT_DIR } from "../src/app";
-import { lanAddresses } from "../src/http/lan";
 import { createStaticHandler } from "../src/http/static";
 
 const fail: string[] = [];
@@ -52,7 +52,7 @@ const request = (host: string, port: number, rawPath: string, headers: Record<st
   });
 
 // ── Fixture client build ─────────────────────────────────────────────
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "halogen-lan-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "halogen-host-"));
 const root = path.join(tmp, "dist");
 const SECRET = "top-secret-outside-root";
 fs.mkdirSync(path.join(root, "assets"), { recursive: true });
@@ -69,13 +69,14 @@ fs.writeFileSync(path.join(root, ".env"), SECRET);
 fs.writeFileSync(path.join(tmp, "secret.txt"), SECRET);
 
 const port = 4300 + Math.floor(Math.random() * 400);
+const PUBLIC = "https://0123456789abcdef0123456789abcdef.hostingerpreview.com";
+process.env.HALOGEN_PUBLIC_URL = PUBLIC;
 const server = await createGameServer({ clientDir: root });
 await server.listen(port);
-const lan = lanAddresses();
-const ip = lan[0]?.address ?? "127.0.0.1";
-console.log(`• server :${port} · LAN address ${lan.length ? `${ip} (${lan[0].iface})` : "none (falling back to 127.0.0.1)"}`);
+const ip = "127.0.0.1";
+console.log(`• server :${port}`);
 
-// ── /__halogen/info over the LAN address ─────────────────────────────
+// ── /__halogen/info ──────────────────────────────────────────────────
 console.log("\n• server info");
 {
   const r = await request(ip, port, "/__halogen/info", { Origin: "http://localhost:5173" });
@@ -89,8 +90,7 @@ console.log("\n• server info");
   check(r.headers["access-control-allow-origin"] === "*", `CORS: Access-Control-Allow-Origin ${r.headers["access-control-allow-origin"]}`);
   check(String(r.headers["content-type"]).startsWith("application/json"), `content-type ${r.headers["content-type"]}`);
   check(!!info && info.port === port && info.clientServed === true && typeof info.name === "string" && info.name.length > 0 && /^\d+\.\d+\.\d+/.test(info.version), `info fields: ${JSON.stringify(info)}`);
-  if (lan.length) check(!!info && info.urls.includes(`http://${ip}:${port}/`), `info.urls lists http://${ip}:${port}/`);
-  check(!!info && info.urls.every((u) => /^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/$/.test(u) && !u.includes("127.0.0.1")), `info.urls are non-internal IPv4 only (${info?.urls.length ?? 0})`);
+  check(!!info && info.urls.length === 1 && info.urls[0] === PUBLIC, `info.urls is the public preview link (${info?.urls.join(", ")})`);
   const pre = await request(ip, port, "/__halogen/info", { Origin: "http://localhost:5173", "Access-Control-Request-Method": "GET" }, "OPTIONS");
   check(pre.status === 204, `CORS preflight → ${pre.status}`);
   const hc = await request(ip, port, "/__healthcheck");
@@ -258,5 +258,5 @@ await c.room.leave(true);
 await sleep(200);
 await server.gracefullyShutdown(false);
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(fail.length ? `\n✗ ${fail.length} check(s) failed` : "\n✓ LAN hosting test passed");
+console.log(fail.length ? `\n✗ ${fail.length} check(s) failed` : "\n✓ hosting test passed");
 process.exit(fail.length ? 1 : 0);

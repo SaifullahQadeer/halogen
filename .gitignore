@@ -7,3 +7,6 @@ coverage/
 
 # Raw third-party sources (Mixamo / Sketchfab files must not be redistributed as-is).
 assets-src/
+
+# Hostinger Preview link written by npm run share
+apps/server/.public-url

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { initPhysics } from "@halogen/shared";
-import { serverInfo } from "./http/lan";
+import { serverInfo } from "./http/info";
 import { createStaticHandler } from "./http/static";
 import { ArenaRoom } from "./rooms/ArenaRoom";
 import { HalogenLobby } from "./rooms/HalogenLobby";

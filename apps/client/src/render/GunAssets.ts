@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { finishUniforms, patchGunMaterial, setFinish, type FinishUniforms } from "./GunFinish";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { WeaponId } from "@halogen/shared";
 
@@ -198,22 +199,6 @@ export const GUN_ASSETS: Partial<Record<WeaponId, GunAsset>> = {
   },
 };
 
-/**
- * The sky probe is open sky in every direction, so polished steel mirrors a
- * bright dome and reads as chrome. Scale the environment specular down
- * (shader-side: scene.environmentIntensity overrides envMapIntensity).
- */
-const tameReflections = (m: THREE.Material | THREE.Material[] | undefined) => {
-  for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
-    if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial || mat.userData.tamed) continue;
-    mat.userData.tamed = true;
-    mat.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\nradiance *= 0.35;");
-    };
-    mat.customProgramCacheKey = () => "hal-gun-1";
-  }
-};
-
 export interface LoadedGun {
   /** First-person model: children named by part (static, mag, slide, bolt, pump). */
   fp: THREE.Group;
@@ -241,6 +226,12 @@ const surfaceGeometry = (scene: THREE.Object3D): THREE.BufferGeometry | null => 
 
 export class GunLibrary {
   static guns = new Map<WeaponId, LoadedGun>();
+  private static finish = new Map<WeaponId, FinishUniforms>();
+
+  /** Repaint the first-person models (viewmodel and lobby close-up share them). */
+  static applyFinishes(byWeapon: Record<string, string>) {
+    for (const [id, u] of GunLibrary.finish) setFinish(u, byWeapon[id]);
+  }
 
   static async load() {
     const loader = new GLTFLoader();
@@ -249,7 +240,17 @@ export class GunLibrary {
       (Object.keys(GUN_ASSETS) as WeaponId[]).map(async (id) => {
         try {
           const [fp, lod] = await Promise.all([loader.loadAsync(`${base}gun-${id}.glb`), loader.loadAsync(`${base}gun-${id}-lod.glb`)]);
-          fp.scene.traverse((o) => tameReflections((o as THREE.Mesh).material));
+          // Reflection taming + paint finish, one uniform set per weapon (see GunFinish.ts).
+          const u = finishUniforms();
+          fp.scene.traverse((o) => {
+            const m = (o as THREE.Mesh).material;
+            for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+              if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial || mat.userData.finished) continue;
+              mat.userData.finished = true;
+              patchGunMaterial(mat as THREE.MeshStandardMaterial, u);
+            }
+          });
+          GunLibrary.finish.set(id, u);
           const lodGeo = surfaceGeometry(lod.scene);
           if (lodGeo) GunLibrary.guns.set(id, { fp: fp.scene, lod: lodGeo });
         } catch {

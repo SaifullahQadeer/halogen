@@ -28,7 +28,9 @@ import type { Session } from "../session/Session";
 import { DamageNumbers } from "../ui/DamageNumbers";
 import { Nameplates } from "../ui/Nameplates";
 import { h, toggleClass } from "../ui/dom";
+import { recordMatch } from "../core/Career";
 import { Hud } from "../ui/Hud";
+import { Minimap, type RadarPlayer } from "../ui/Minimap";
 import { MatchLobby } from "../ui/MatchLobby";
 import { clickToPlay, DeathScreen, pauseMenu, resultsScreen } from "../ui/Overlays";
 import { Scoreboard } from "../ui/Scoreboard";
@@ -124,6 +126,8 @@ export class ClientGame {
   private vmSky = 1;
   private readonly dmgNums = new DamageNumbers();
   private readonly plates: Nameplates;
+  private readonly minimap = new Minimap();
+  private readonly radar: RadarPlayer[] = [];
   /** Last impact point on each player (anchors damage numbers where the round landed). */
   private readonly lastHitAt = new Map<string, { x: number; y: number; z: number; t: number }>();
   /** Shots per remote shooter (tracer rounds are every other shot on rapid-fire guns). */
@@ -179,6 +183,9 @@ export class ClientGame {
     this.dmgNums.enabled = settings.data.damageNumbers;
     this.plates = new Nameplates(session.physics, (id) => this.interpCache.get(id));
     this.root.prepend(this.plates.el);
+    this.minimap.setMap(session.map);
+    this.minimap.visible = settings.data.minimap;
+    this.hud.el.append(this.minimap.el);
     uiRoot.append(this.root);
     gfx.showViewmodel = true;
 
@@ -188,6 +195,7 @@ export class ClientGame {
       settings.onChange((d) => {
         this.hud.setSettings(d);
         this.dmgNums.enabled = d.damageNumbers;
+        this.minimap.visible = d.minimap;
       }),
     );
     this.phaseSeen = this.cur.phase;
@@ -321,6 +329,7 @@ export class ClientGame {
       this.resultsShown = false;
       clearTimeout(this.resultsTimer);
       this.hud.reset();
+    this.minimap.reset();
       this.death.hide();
       this.gfx.showViewmodel = true;
       if (!this.input.locked) this.showLobby();
@@ -527,7 +536,8 @@ export class ClientGame {
       const zoomScale = 1 + (w.adsFovScale - 1) * ads;
       // Blend into ADS sensitivity with the zoom: a hard switch at 50% ADS made
       // the crosshair speed jump mid-transition.
-      const sens = d.sensitivity * MOUSE_SCALE * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads);
+      // Aim assist (opt-in): friction only, never pulls the view; eased in updateAssist.
+      const sens = d.sensitivity * MOUSE_SCALE * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads) * (1 - this.assistW);
       const p0 = this.pitch;
       const dYaw = -mdx * sens;
       this.yaw += dYaw;
@@ -794,6 +804,11 @@ export class ClientGame {
         this.gfx.scene.add(av.root);
       }
       const ip = this.interpPlayer(p.id, alpha)!;
+      // Team modes: teammates glow in your team colour, enemies get a faint rim in theirs.
+      if (av.setHighlight) {
+        const team = this.cur.mode !== "ffa" && !me.pending;
+        av.setHighlight(p.color, !team ? 0 : p.color === me.color ? 0.55 : 0.18);
+      }
       av.update(p, ip.pos, ip.yaw, ip.pitch, dt);
     }
     for (const [id, av] of this.avatars) {
@@ -882,12 +897,29 @@ export class ClientGame {
         net: this.session.netStats?.() ?? null,
         target: me.alive && !pending ? this.findTarget(alpha) : null,
         scoped,
+        ads: me.alive && !pending ? ads : 0,
         crosshairVisible: me.alive && !pending && ads < 0.5 && !me.sprinting,
         view: { x: cam.position.x, z: cam.position.z, yaw: this.yaw },
       },
       dt,
     );
     this.plates.update(dt, cam, this.cur, me, window.innerWidth, window.innerHeight, scoped);
+    this.updateAssist(dt, me, alpha);
+    if (d.minimap && !pending) {
+      let n = 0;
+      for (const p of this.cur.players) {
+        if (p.id === me.id || p.pending || !p.alive) continue;
+        const ip = this.interpPlayer(p.id, alpha);
+        if (!ip) continue;
+        const r = (this.radar[n++] ??= { p, x: 0, z: 0, yaw: 0 });
+        r.p = p;
+        r.x = ip.pos.x;
+        r.z = ip.pos.z;
+        r.yaw = ip.yaw;
+      }
+      this.radar.length = n;
+      this.minimap.update(dt, { p: me, x: cam.position.x, z: cam.position.z, yaw: this.yaw }, this.radar, this.cur.mode !== "ffa", d.minimapRotate);
+    }
     this.scoreboard.update(this.input.enabled && this.input.isDown("scoreboard"), this.cur, this.session.localId);
     if (this.resultsShown && this.overlay) {
       const cd = this.overlay.querySelector<HTMLElement>("[data-countdown]");
@@ -898,6 +930,54 @@ export class ClientGame {
     const waiting = this.cur.phase === "waiting";
     if (waiting && this.lobby && this.overlay === this.lobby.el) this.lobby.update(this.cur);
     toggleClass(this.lobbyBanner, "hidden", !waiting || this.overlay !== null);
+  }
+
+  /** Aim-assist friction now applied to mouse look (0 = none). */
+  private assistW = 0;
+
+  /**
+   * Opt-in aim assist: while the crosshair is over (or just beside) a visible
+   * enemy's body, mouse look slows by up to 22 % (Low) / 38 % (Medium). It only
+   * damps your own input, so it never moves the view by itself.
+   */
+  private updateAssist(dt: number, me: PlayerSnapshot, alpha: number) {
+    const lvl = this.settings.data.aimAssist;
+    let want = 0;
+    if (lvl > 0 && me.alive && !me.pending && !me.sprinting) {
+      const cam = this.gfx.camera;
+      cam.getWorldDirection(tmpV);
+      let best = 0;
+      let bestDist = 0;
+      let bestDir: { x: number; y: number; z: number } | null = null;
+      for (const p of this.cur.players) {
+        if (p.id === me.id || !p.alive || p.pending) continue;
+        if (this.cur.mode !== "ffa" && p.color === me.color) continue;
+        const ip = this.interpPlayer(p.id, alpha);
+        if (!ip) continue;
+        const dx = ip.pos.x - cam.position.x;
+        const dy = ip.pos.y + lerp(1.15, 0.75, ip.crouch) - cam.position.y;
+        const dz = ip.pos.z - cam.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < 1 || dist > 70) continue;
+        const cos = (dx * tmpV.x + dy * tmpV.y + dz * tmpV.z) / dist;
+        const ang = Math.acos(Math.min(1, cos));
+        // Body half-width plus a little margin, as an angle at this range.
+        const radius = Math.atan(0.6 / dist);
+        if (ang >= radius) continue;
+        const k = 1 - ang / radius;
+        if (k > best) {
+          best = k;
+          bestDist = dist;
+          bestDir = { x: dx / dist, y: dy / dist, z: dz / dist };
+        }
+      }
+      if (bestDir) {
+        const hit = this.session.physics.castRay({ x: cam.position.x, y: cam.position.y, z: cam.position.z }, bestDir, bestDist);
+        if (!hit || hit.toi > bestDist - 0.6) want = Math.min(1, best * 1.6) * (lvl >= 2 ? 0.38 : 0.22);
+      }
+    }
+    // Quick in, slower out, so the slowdown never snaps.
+    this.assistW += (want - this.assistW) * (1 - Math.exp(-dt * (want > this.assistW ? 30 : 12)));
   }
 
   /** Enemy under the crosshair (for the name/health tag). */
@@ -951,6 +1031,7 @@ export class ClientGame {
           } else {
             const av = this.avatars.get(e.shooter);
             av?.onShot();
+            this.minimap.ping(e.shooter);
             if (av) from.copy(av.muzzleWorld);
             else from.set(e.origin.x, e.origin.y - 0.2, e.origin.z);
             fx.muzzleFlash(from, e.weapon === "breaker" || e.weapon === "ravager" ? 1.4 : 1, true);
@@ -1027,13 +1108,16 @@ export class ClientGame {
           if (e.killer === lid && e.victim !== lid) {
             this.hud.hit("kill");
             this.audio.kill();
-            this.hud.notice(e.headshot ? "Headshot" : "Eliminated", `${victim?.name ?? ""}  +${e.headshot ? 125 : 100}`);
+            const meNow = find(lid);
+            const dist = victim && meNow ? Math.hypot(victim.pos.x - meNow.pos.x, victim.pos.y - meNow.pos.y, victim.pos.z - meNow.pos.z) : 0;
             const s = STREAKS[e.streak];
-            if (s) this.hud.notice(s, `${e.streak} kill streak`, true);
+            this.hud.eliminated(victim?.name ?? "", victim?.color ?? 0xffffff, e.headshot, e.weapon, dist, s ? `${s} · ${e.streak} kill streak` : undefined);
           }
           if (e.victim === lid) {
             this.killerId = e.killer;
-            this.death.show(killer, e.weapon, e.headshot, e.killer === lid);
+            const meNow = find(lid);
+            const dist = killer && meNow ? Math.hypot(killer.pos.x - meNow.pos.x, killer.pos.y - meNow.pos.y, killer.pos.z - meNow.pos.z) : 0;
+            this.death.show(killer, e.weapon, e.headshot, e.killer === lid, dist);
             this.audio.cancelReload();
             this.audio.death();
             this.adsToggled = false;
@@ -1106,6 +1190,7 @@ export class ClientGame {
   private endMatch() {
     if (this.ended) return;
     this.ended = true;
+    recordMatch(this.cur, this.session.localId);
     this.resultsTimer = setTimeout(() => {
       // Still picking a team: the team pick shows the intermission countdown instead.
       if (!this.ended || this.pendingSeen) return;
@@ -1137,6 +1222,7 @@ export class ClientGame {
     this.resultsShown = false;
     clearTimeout(this.resultsTimer);
     this.hud.reset();
+    this.minimap.reset();
     this.death.hide();
     this.gfx.showViewmodel = true;
     if (this.pendingSeen) {

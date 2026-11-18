@@ -5,7 +5,7 @@ import { defaultServerUrl, detectServerUrl, normalizeServerUrl, type OnlineServi
 import { field, segmented, slider } from "./controls";
 import { clear, escapeName, h, hex } from "./dom";
 import { TEAM_SIDES } from "./MatchLobby";
-import { copyRow, displayUrl, shareUrls } from "./share";
+import { copyRow, displayUrl, inviteUrl } from "./share";
 
 const DIFF_LABEL: Record<BotDifficulty, string> = { easy: "Recruit", normal: "Veteran", hard: "Elite" };
 
@@ -159,34 +159,21 @@ export class OnlinePanel {
     for (const r of rooms) this.listEl.append(this.roomRow(r));
   }
 
-  // ── Play on your network ────────────────────────────────────────────
+  // ── Invite friends (Hostinger Preview link) ─────────────────────────
 
   private refreshNetwork() {
     if (!this.netEl) return;
-    const share = shareUrls(this.online.info);
-    const info = this.online.info;
-    const key = JSON.stringify([share, info?.name]);
+    const url = inviteUrl(this.online.info);
+    const key = JSON.stringify([url]);
     if (key === this.netKey) return; // keep "Copied" feedback and selections across lobby pushes
     this.netKey = key;
     clear(this.netEl);
-    this.netEl.append(h("h3", null, "Play on your network"));
-    if (!share) {
-      this.netEl.append(
-        h("p", { class: "hint" }, `Friends on the same Wi-Fi open http://<this PC's IPv4 address>:${location.port || "80"} (run ipconfig to find it). This server doesn't report its network address.`),
-      );
+    this.netEl.append(h("h3", null, "Invite friends"));
+    if (!url) {
+      this.netEl.append(h("p", { class: "hint" }, "No public link yet. On the host PC run ", h("code", null, "npm run share"), ": it starts the server and a Hostinger Preview link anyone can open."));
       return;
     }
-    for (const u of share.urls) this.netEl.append(copyRow(displayUrl(u), "Network address"));
-    this.netEl.append(
-      h(
-        "p",
-        { class: "hint" },
-        "Friends on the same Wi-Fi open this address in their browser",
-        info?.name ? ` · hosted on ${info.name}` : "",
-        ".",
-        share.devHint ? " (Dev server: start Vite with --host so other machines can reach it.)" : "",
-      ),
-    );
+    this.netEl.append(copyRow(displayUrl(url), "Public game link"), h("p", { class: "hint" }, "Anyone with this link can join while the host keeps npm run share running (up to 24 h)."));
   }
 
   // ── Players online ──────────────────────────────────────────────────

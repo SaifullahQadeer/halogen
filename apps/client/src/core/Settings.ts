@@ -77,6 +77,14 @@ export interface SettingsData {
   /** Other players' tracer rounds (off by default). */
   tracers: boolean;
   showFps: boolean;
+  /** Radar in the top-left corner while playing. */
+  minimap: boolean;
+  /** Radar turns with you (forward = up); off = north up. */
+  minimapRotate: boolean;
+  /** Mouse aim assist: slows the crosshair over an enemy (0 off, 1 low, 2 medium). */
+  aimAssist: number;
+  /** Paint finish per weapon (FinishId, see render/GunFinish.ts). */
+  gunFinish: Record<string, string>;
   crosshair: {
     style: CrosshairStyle;
     color: string;
@@ -124,6 +132,10 @@ export const DEFAULT_SETTINGS: SettingsData = {
   damageNumbers: true,
   tracers: false,
   showFps: false,
+  minimap: true,
+  minimapRotate: true,
+  aimAssist: 0,
+  gunFinish: { vanta: "factory", breaker: "factory", ravager: "factory", lance: "factory", sting: "factory" },
   crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: false, outline: true, dynamic: true },
   quality: "high",
   qualityAuto: true,

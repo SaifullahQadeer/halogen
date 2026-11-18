@@ -19,9 +19,8 @@ import { Client } from "@colyseus/sdk";
 import { Btn, emptyInput, initPhysics, NET, Rng, TICK_DT, teamIndex, type GameEvent, type InputCommand, type RoomMeta, type WorldSnapshot } from "@halogen/shared";
 import { NetworkSession } from "../../client/src/session/NetworkSession";
 import type { NetStats as NetStatsLike } from "../../client/src/session/Session";
-import { lanAddresses } from "../src/http/lan";
 
-const ip = lanAddresses()[0]?.address ?? "127.0.0.1";
+const ip = "127.0.0.1";
 const endpoint = (process.argv[2] ?? `ws://${ip}:${process.env.PORT ?? 2567}`).replace(/\/+$/, "");
 
 const fail: string[] = [];

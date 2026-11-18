@@ -11,6 +11,8 @@ export interface HudFrame {
   fps: number;
   target: { name: string; health: number; color: number } | null;
   scoped: number;
+  /** Aim-down-sights amount (0..1): shows the sight's red dot on unscoped guns. */
+  ads?: number;
   crosshairVisible: boolean;
   /** Online diagnostics (null offline). */
   net: NetStats | null;
@@ -69,6 +71,9 @@ export class Hud {
   private notify: HTMLElement;
   private vignette: HTMLElement;
   private scope: HTMLElement;
+  private adsDot: HTMLElement;
+  private elim: HTMLElement;
+  private elimTimer: ReturnType<typeof setTimeout> | null = null;
   private hurtPulse = 0;
   private lastHp = 100;
 
@@ -76,17 +81,29 @@ export class Hud {
   private meChip!: HTMLElement;
   private leaderChip!: HTMLElement;
   private teamShown = -2;
+  private meProg!: HTMLElement;
+  private leaderProg!: HTMLElement;
+  private stats: HTMLElement;
+  private callsign: HTMLElement;
+  private pips: HTMLElement;
+  private pipCount = -1;
+  private pipShown = -1;
 
   constructor(private settings: SettingsData) {
     const chip = (cls: string, label: string) => {
       const b = h("b", null, "0");
       const span = h("span", null, label);
-      return { el: h("div", { class: `hud-chip ${cls}` }, b, span), b, span };
+      const prog = h("i", { class: "chip-prog" });
+      return { el: h("div", { class: `hud-chip ${cls}` }, b, span, h("div", { class: "chip-track" }, prog)), b, span, prog };
     };
     const me = chip("me", "You");
-    const timer = chip("timer", "Time");
-    const leader = chip("", "Leader");
-    const limit = chip("", "Limit");
+    const leader = chip("enemy", "Leader");
+    const timerB = h("b", null, "0:00");
+    const limitB = h("span", null, "First to 25");
+    const timer = { el: h("div", { class: "hud-chip timer" }, timerB, limitB), b: timerB };
+    const limit = { b: limitB };
+    this.meProg = me.prog;
+    this.leaderProg = leader.prog;
     this.myKills = me.b;
     this.myLabel = me.span;
     this.meChip = me.el;
@@ -100,7 +117,17 @@ export class Hud {
     this.hpFill = h("i");
     this.hpLag = h("em");
     this.protect = h("div", { class: "hud-protect" }, "SPAWN SHIELD");
-    this.health = h("div", { class: "hud-health" }, h("div", { class: "hp-row" }, this.hpNum, h("span", { class: "hp-label" }, "HEALTH")), h("div", { class: "hp-bar" }, this.hpLag, this.hpFill), this.protect);
+    this.callsign = h("span", { class: "hp-name" });
+    this.stats = h("div", { class: "hp-stats" });
+    this.health = h(
+      "div",
+      { class: "hud-health" },
+      h("div", { class: "hp-head" }, this.callsign, this.stats),
+      h("div", { class: "hp-row" }, h("span", { class: "hp-cross" }), this.hpNum, h("span", { class: "hp-label" }, "HP")),
+      h("div", { class: "hp-bar" }, this.hpLag, this.hpFill),
+      this.protect,
+    );
+    this.pips = h("div", { class: "ammo-pips" });
     this.ammoMag = h("span", { class: "ammo-mag" }, "30");
     this.ammoMax = h("span", { class: "ammo-max" }, "/ 30");
     this.wName = h("div", { class: "w-name" });
@@ -118,14 +145,31 @@ export class Hud {
     this.killfeed = h("div", { class: "killfeed" });
     this.notify = h("div", { class: "notify" });
     this.vignette = h("div", { class: "vignette" });
-    this.scope = h("div", { class: "scope" }, h("div", { class: "center-dot" }));
+    // Scope: thick posts from the rim, a fine cross with mil ticks, lit centre dot.
+    const ticks = h("div", { class: "sc-ticks" });
+    for (const axis of ["x", "y"]) for (const d of [-4, -3, -2, -1, 1, 2, 3, 4]) ticks.append(h("i", { class: `sc-tick ${axis}`, style: `--d:${d}` }));
+    this.scope = h(
+      "div",
+      { class: "scope" },
+      h("div", { class: "sc-lens" }),
+      h("div", { class: "sc-post l" }),
+      h("div", { class: "sc-post r" }),
+      h("div", { class: "sc-post b" }),
+      h("div", { class: "sc-line h" }),
+      h("div", { class: "sc-line v" }),
+      ticks,
+      h("div", { class: "center-dot" }),
+    );
+    this.adsDot = h("div", { class: "ads-dot" });
+    this.elim = h("div", { class: "elim hidden" });
 
     this.el = h(
       "div",
       { class: "hud" },
       this.vignette,
       this.scope,
-      h("div", { class: "hud-top" }, me.el, timer.el, leader.el, limit.el),
+      this.adsDot,
+      h("div", { class: "hud-top" }, me.el, timer.el, leader.el),
       this.fps,
       this.killfeed,
       this.crosshair,
@@ -133,9 +177,10 @@ export class Hud {
       this.targetEl,
       this.dmgRing,
       this.notify,
+      this.elim,
       this.hint,
       this.health,
-      h("div", { class: "hud-ammo" }, this.wName, this.fMode, h("div", { class: "ammo-row" }, this.ammoMag, this.ammoMax), this.reloadBar, h("div", { class: "slots" }, ...this.slots)),
+      h("div", { class: "hud-ammo" }, h("div", { class: "w-head" }, this.wName, this.fMode), h("div", { class: "ammo-row" }, this.ammoMag, this.ammoMax), this.pips, this.reloadBar, h("div", { class: "slots" }, ...this.slots)),
     );
   }
 
@@ -151,7 +196,7 @@ export class Hud {
     if (team !== this.teamShown) {
       // Team modes: your team's total against the enemy's, in team colours.
       this.teamShown = team;
-      const tint = (el: HTMLElement, t: number) => (el.style.boxShadow = t >= 0 ? `inset 0 -3px 0 #${TEAM_COLORS[t].toString(16).padStart(6, "0")}` : "");
+      const tint = (el: HTMLElement, t: number) => (t >= 0 ? el.style.setProperty("--team", `#${TEAM_COLORS[t].toString(16).padStart(6, "0")}`) : el.style.removeProperty("--team"));
       tint(this.meChip, team);
       tint(this.leaderChip, team >= 0 ? 1 - team : -1);
       setText(this.myLabel, team >= 0 ? `${TEAM_NAMES[team]} (you)` : "You");
@@ -167,7 +212,17 @@ export class Hud {
       setText(this.leaderKills, String(leader?.kills ?? 0));
       setText(this.leaderLabel, leader ? leader.name.slice(0, 10) : "Leader");
     }
-    setText(this.limit, String(snap.killLimit));
+    setText(this.limit, snap.phase === "waiting" ? "Pre-match" : `First to ${snap.killLimit}`);
+    {
+      const mine = team >= 0 ? snap.teamScores[team] : me.kills;
+      const theirs = Number(this.leaderKills.textContent) || 0;
+      const lim = Math.max(1, snap.killLimit);
+      this.meProg.style.transform = `scaleX(${Math.min(1, mine / lim).toFixed(3)})`;
+      this.leaderProg.style.transform = `scaleX(${Math.min(1, theirs / lim).toFixed(3)})`;
+    }
+    setText(this.callsign, me.name);
+    const acc = me.shotsFired > 0 ? `${Math.round((me.shotsHit / me.shotsFired) * 100)}%` : "—";
+    setText(this.stats, `K ${me.kills}  ·  D ${me.deaths}  ·  ACC ${acc}`);
     const parts: string[] = [];
     if (this.settings.showFps) {
       parts.push(`${Math.round(f.fps)} FPS`);
@@ -202,6 +257,20 @@ export class Hud {
     setText(this.ammoMax, `/ ${w.magSize}`);
     toggleClass(this.ammoMag, "empty", ammo === 0);
     toggleClass(this.ammoMag, "low", ammo > 0 && ammo <= Math.ceil(w.magSize * 0.25));
+    // Round counter: one pip per round (magazines up to 40), lit while loaded.
+    const n = w.magSize <= 40 ? w.magSize : 0;
+    if (n !== this.pipCount) {
+      this.pipCount = n;
+      this.pipShown = -1;
+      this.pips.replaceChildren(...Array.from({ length: n }, () => h("i")));
+      toggleClass(this.pips, "hidden", n === 0);
+      toggleClass(this.pips, "dense", n > 12);
+    }
+    if (n > 0 && ammo !== this.pipShown) {
+      this.pipShown = ammo;
+      const kids = this.pips.children;
+      for (let i = 0; i < kids.length; i++) toggleClass(kids[i] as HTMLElement, "off", i >= ammo);
+    }
     setText(this.wName, w.name);
     const modes = w.fireModes;
     setText(this.fMode, modes.length > 1 ? `${me.fireMode.toUpperCase()} · ${bindingLabel(this.settings.bindings.fireMode)}` : me.fireMode.toUpperCase());
@@ -232,6 +301,10 @@ export class Hud {
     applyCrosshair(this.crosshair, this.settings.crosshair, f.spreadPx);
     this.crosshair.style.opacity = f.crosshairVisible ? "1" : "0";
     this.scope.style.opacity = String(f.scoped);
+    // Red-dot / iron-sight aim point while aiming an unscoped gun (the scanned optics have no lit reticle).
+    const dot = f.scoped > 0 ? 0 : Math.min(1, Math.max(0, ((f.ads ?? 0) - 0.55) / 0.3));
+    const dotS = dot.toFixed(2);
+    if (this.adsDot.style.opacity !== dotS) this.adsDot.style.opacity = dotS;
 
     // Hitmarker: pops on impact, then fades.
     this.hitTimer = Math.max(0, this.hitTimer - dt);
@@ -333,6 +406,26 @@ export class Hud {
     while (this.killfeed.children.length > 5) this.killfeed.firstElementChild?.remove();
   }
 
+  /** Big centre banner for your kill: ELIMINATED + the victim's name, headshot and range. */
+  eliminated(name: string, color: number, headshot: boolean, weapon: WeaponId, distance: number, streak?: string) {
+    this.elim.replaceChildren(
+      h("div", { class: "elim-tag" }, headshot ? "Headshot" : "Enemy down"),
+      h("div", { class: "elim-title" }, "Eliminated"),
+      h("div", { class: "elim-name", style: { color: hex(color) } }, name),
+      h("div", { class: "elim-meta" }, `${WEAPONS[weapon].name} · ${Math.round(distance)} m · +${headshot ? 125 : 100}`),
+      h("div", { class: `elim-streak${streak ? "" : " hidden"}` }, streak ?? ""),
+    );
+    // Restart the entrance animation on back-to-back kills.
+    this.elim.classList.add("hidden");
+    void this.elim.offsetWidth;
+    this.elim.classList.remove("hidden", "out");
+    if (this.elimTimer) clearTimeout(this.elimTimer);
+    this.elimTimer = setTimeout(() => {
+      this.elim.classList.add("out");
+      this.elimTimer = setTimeout(() => this.elim.classList.add("hidden"), 320);
+    }, 2200);
+  }
+
   notice(text: string, sub?: string, streak = false) {
     const item = h("div", { class: `notify-item${streak ? " streak" : ""}` }, text, sub ? h("small", null, sub) : null);
     this.notify.append(item);
@@ -350,6 +443,7 @@ export class Hud {
   }
 
   reset() {
+    this.elim.classList.add("hidden");
     this.killfeed.replaceChildren();
     this.notify.replaceChildren();
     this.dmgRing.replaceChildren();

@@ -11,10 +11,10 @@
     "nettest": "tsx scripts/net-test.ts",
     "test:cycle": "tsx scripts/match-cycle-test.ts",
     "test:reconnect": "tsx scripts/reconnect-test.ts",
-    "test:lan": "tsx scripts/lan-test.ts",
+    "test:host": "tsx scripts/host-test.ts",
     "test:lobby": "tsx scripts/lobby-test.ts",
     "test:join": "tsx scripts/join-test.ts",
-    "lan:check": "tsx scripts/lan-live.ts"
+    "check:public": "tsx scripts/public-check.ts"
   },
   "dependencies": {
     "@colyseus/core": "^0.18.28",

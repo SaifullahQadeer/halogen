@@ -9,6 +9,8 @@ export interface Combatant {
   readonly muzzleWorld: THREE.Vector3;
   update(p: PlayerSnapshot, pos: THREE.Vector3, yaw: number, pitch: number, dt: number): void;
   onShot(): void;
+  /** Team identification rim (rigged operators; absent on the procedural fallback). */
+  setHighlight?(color: number, strength: number): void;
   dispose(): void;
 }
 

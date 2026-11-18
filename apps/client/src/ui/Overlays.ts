@@ -65,7 +65,10 @@ export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb:
         "div",
         { class: "dialog wide panel" },
         h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Loadout"), h("p", null, "Applies on your next respawn."))),
-        h("div", { class: "panel-body" }, loadoutPicker(chosen, (l) => (chosen = l))),
+        h("div", { class: "panel-body" }, loadoutPicker(chosen, (l) => (chosen = l), {
+          get: (id) => settings.data.gunFinish[id] ?? "factory",
+          set: (id, f) => settings.update((d) => (d.gunFinish = { ...d.gunFinish, [id]: f })),
+        })),
         h(
           "div",
           { class: "panel-foot" },
@@ -106,33 +109,48 @@ export class DeathScreen {
   readonly el: HTMLElement;
   private timer: HTMLElement;
   private by: HTMLElement;
+  private bar: HTMLElement;
+  private total = 0;
 
   constructor() {
     this.timer = h("b", null, "3");
-    this.by = h("div", { class: "d-by" });
+    this.by = h("div", { class: "d-card" });
+    this.bar = h("i");
     this.el = h(
       "div",
       { class: "death hidden" },
-      h("div", { class: "d-title" }, "Eliminated"),
+      h("div", { class: "d-top" }, h("div", { class: "d-kicker" }, "You were"), h("div", { class: "d-title" }, "Eliminated")),
       this.by,
-      h("div", { class: "d-timer" }, "Redeploying in ", this.timer),
-      h("div", { class: "muted", style: "font-size:12px;letter-spacing:.12em;text-transform:uppercase" }, "Esc · change loadout for next life"),
+      h("div", { class: "d-timer" }, h("span", null, "Redeploying in ", this.timer, " s"), h("div", { class: "d-bar" }, this.bar)),
+      h("div", { class: "d-hint" }, "Esc · change loadout for next life"),
     );
   }
 
-  show(killer: PlayerSnapshot | undefined, weapon: WeaponId, headshot: boolean, selfKill: boolean) {
+  show(killer: PlayerSnapshot | undefined, weapon: WeaponId, headshot: boolean, selfKill: boolean, distance = 0) {
     this.el.classList.remove("hidden");
-    if (selfKill || !killer) this.by.replaceChildren("You fell out of the arena");
-    else
-      this.by.replaceChildren(
-        "by ",
-        h("b", { style: { color: hex(killer.color) } }, killer.name),
-        ` · ${WEAPONS[weapon].name}${headshot ? " · Headshot" : ""}`,
-      );
+    this.total = 0;
+    if (selfKill || !killer) {
+      this.by.replaceChildren(h("div", { class: "d-label" }, "Cause"), h("div", { class: "d-name" }, "Fell out of the arena"));
+      return;
+    }
+    this.by.replaceChildren(
+      h("div", { class: "d-label" }, "Eliminated by"),
+      h("div", { class: "d-name", style: { color: hex(killer.color) } }, killer.name),
+      h(
+        "div",
+        { class: "d-stats" },
+        h("span", null, h("small", null, "Weapon"), WEAPONS[weapon].name),
+        h("span", null, h("small", null, "Range"), `${Math.round(distance)} m`),
+        h("span", null, h("small", null, "Their health"), `${Math.max(0, Math.ceil(killer.health))}`),
+        headshot ? h("span", { class: "hs" }, h("small", null, "Hit"), "Headshot") : null,
+      ),
+    );
   }
 
   update(respawnIn: number) {
     this.timer.textContent = respawnIn.toFixed(1);
+    this.total = Math.max(this.total, respawnIn);
+    this.bar.style.transform = `scaleX(${this.total > 0 ? (1 - respawnIn / this.total).toFixed(3) : "1"})`;
   }
 
   hide() {

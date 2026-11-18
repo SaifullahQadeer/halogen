@@ -88,6 +88,7 @@ export class App {
         bar.style.width = `${Math.round((0.4 + f * 0.1) * 100)}%`;
       });
       await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load()]);
+      GunLibrary.applyFinishes(this.settings.data.gunFinish);
       await progress(0.5, "Generating materials & map");
       if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "kiln"));
       this.map = getMap(this.settings.data.match.mapId);
@@ -124,7 +125,7 @@ export class App {
     this.settings.onChange(() => this.applySettings());
     this.installUiSounds();
     loading.remove();
-    // Opened from the game server itself (a friend's LAN link): straight to Online, so the
+    // Opened from the game server itself (a friend's Hostinger Preview link): straight to Online, so the
     // lobby channel is joined and everyone shows up under "Players online" at once.
     this.showMenu((await served) ? "online" : "play");
     // A newer build on the server: reload at once in the menus, after the match otherwise.
@@ -221,6 +222,7 @@ export class App {
     const d = this.settings.data;
     this.gfx.setQuality(d.quality, d.renderScale, d.dynamicResolution);
     this.audio.setVolumes(d.masterVolume, d.sfxVolume, d.ambienceVolume);
+    GunLibrary.applyFinishes(d.gunFinish);
   }
 
   /** Subtle hover/click feedback on every interactive UI element. */

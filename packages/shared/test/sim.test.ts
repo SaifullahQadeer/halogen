@@ -142,7 +142,7 @@ describe("movement", () => {
     run(w, 60, () => ({ a: { moveZ: 1, buttons: Btn.Crouch } }));
     expect(p.crouch).toBe(1);
     expect(p.eyeHeight()).toBeCloseTo(PLAYER.crouchEye, 2);
-    expect(Math.hypot(p.vel.x, p.vel.z)).toBeLessThan(3.2);
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeLessThan(3.6);
   });
 
   it("slides when crouching out of a sprint", () => {

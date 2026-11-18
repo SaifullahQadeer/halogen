@@ -3,7 +3,7 @@ import { lastServerInfo } from "../net/OnlineService";
 import type { Session } from "../session/Session";
 import { field, segmented, slider } from "./controls";
 import { clear, h, hex, setText } from "./dom";
-import { copyRow, displayUrl, shareUrls } from "./share";
+import { copyRow, displayUrl, inviteUrl } from "./share";
 
 /** Display order and labels of the two teams: Team A is blue (team index 1), Team B red (index 0). */
 export const TEAM_SIDES = [
@@ -184,10 +184,10 @@ export class MatchLobby {
     clear(this.invite);
     this.invite.append(h("h3", null, "Invite friends"));
     const code = this.ctl.roomId;
-    const share = shareUrls(lastServerInfo());
-    if (share?.urls.length) this.invite.append(field("Open in a browser on the same Wi-Fi", copyRow(displayUrl(share.urls[0]), "Network address")));
+    const link = inviteUrl(lastServerInfo());
+    if (link) this.invite.append(field("Game link (anyone can open it)", copyRow(displayUrl(link), "Public game link")));
     if (code) this.invite.append(field("Arena code (Online › Join)", copyRow(code, "Arena code", "ml-code")));
-    if (!code && !share) this.invite.append(h("p", { class: "hint" }, "Friends find this arena under Online › Open arenas."));
+    if (!code && !link) this.invite.append(h("p", { class: "hint" }, "Friends find this arena under Online › Open arenas."));
     else this.invite.append(h("p", { class: "hint" }, "It also shows under Online › Open arenas as “Lobby · waiting for host”."));
   }
 

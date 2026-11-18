@@ -4,6 +4,7 @@ import type { Input } from "../core/Input";
 import type { OnlineService } from "../net/OnlineService";
 import { OnlinePanel } from "./OnlinePanel";
 import { bindingLabel, type Settings } from "../core/Settings";
+import { levelOf, loadCareer } from "../core/Career";
 import { field, segmented, slider } from "./controls";
 import { clear, escapeName, h } from "./dom";
 import { loadoutPicker } from "./LoadoutPicker";
@@ -95,6 +96,7 @@ export class MainMenu {
     const setMatch = (mut: (x: MatchSettings) => void) => this.settings.update((x) => mut(x.match));
     clear(this.side);
     this.side.append(
+      this.careerCard(),
       h(
         "div",
         { class: "op-card match-card" },
@@ -143,6 +145,28 @@ export class MainMenu {
     );
   }
 
+  /** Operator profile: rank, level progress and lifetime stats (this browser). */
+  private careerCard() {
+    const c = loadCareer();
+    const lv = levelOf(c.xp);
+    const kd = c.deaths > 0 ? (c.kills / c.deaths).toFixed(2) : c.kills.toFixed(2);
+    const acc = c.shotsFired > 0 ? `${Math.round((c.shotsHit / c.shotsFired) * 100)}%` : "—";
+    const hs = c.kills > 0 ? `${Math.round((c.headshots / c.kills) * 100)}%` : "—";
+    const stat = (v: string, l: string) => h("div", { class: "cr-stat" }, h("b", null, v), h("span", null, l));
+    return h(
+      "div",
+      { class: "op-card career-card" },
+      h(
+        "div",
+        { class: "cr-head" },
+        h("div", { class: `cr-badge t${lv.tier}` }, h("b", null, String(lv.level))),
+        h("div", { class: "cr-id" }, h("div", { class: "cr-name" }, this.settings.data.playerName || "Operator"), h("div", { class: "cr-rank" }, lv.rank)),
+      ),
+      h("div", { class: "cr-xp" }, h("div", { class: "cr-bar" }, h("i", { style: { transform: `scaleX(${lv.progress.toFixed(3)})` } })), h("span", null, `${lv.into} / ${lv.need} XP`)),
+      h("div", { class: "cr-grid" }, stat(String(c.matches), "Matches"), stat(String(c.wins), "Wins"), stat(kd, "K/D"), stat(acc, "Accuracy"), stat(String(c.kills), "Kills"), stat(hs, "Headshot")),
+    );
+  }
+
   /** Player chip and the Play call-to-action, refreshed on every settings change. */
   private renderStatus() {
     const d = this.settings.data;
@@ -150,6 +174,7 @@ export class MainMenu {
     const map = MAPS[m.mapId];
     clear(this.chip);
     this.chip.append(
+      h("span", { class: "chip-lv" }, String(levelOf(loadCareer().xp).level)),
       h("span", { class: `chip-dot${m.mode === "tdm" ? " red" : ""}` }),
       h("div", null, h("b", null, d.playerName || "Operator"), h("small", null, m.mode === "tdm" ? TEAM_NAMES[0] : "Free-for-all")),
     );
@@ -242,7 +267,10 @@ export class MainMenu {
       h(
         "div",
         { class: "panel-body" },
-        loadoutPicker(this.settings.data.loadout, (l) => this.settings.update((d) => (d.loadout = l))),
+        loadoutPicker(this.settings.data.loadout, (l) => this.settings.update((d) => (d.loadout = l)), {
+          get: (id) => this.settings.data.gunFinish[id] ?? "factory",
+          set: (id, f) => this.settings.update((d) => (d.gunFinish = { ...d.gunFinish, [id]: f })),
+        }),
       ),
     );
   }

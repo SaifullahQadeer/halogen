@@ -32,7 +32,7 @@ const CREDITS: [string, string][] = [
 const card = (title: string, ...kids: (HTMLElement | null)[]) => h("section", { class: "set-card" }, h("h3", null, title), ...kids);
 
 const RESET_KEYS: Record<Tab, (keyof SettingsData)[]> = {
-  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob", "cameraShake", "damageNumbers", "tracers", "showFps", "showNetStats"],
+  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob", "cameraShake", "damageNumbers", "tracers", "showFps", "showNetStats", "minimap", "minimapRotate", "aimAssist"],
   crosshair: ["crosshair"],
   video: ["quality", "qualityAuto", "renderScale", "dynamicResolution", "paintedStyle"],
   audio: ["masterVolume", "sfxVolume", "ambienceVolume"],
@@ -123,6 +123,11 @@ export class SettingsPanel {
             slider({ label: "Field of view", min: 70, max: 120, step: 1, value: d.fov, format: (v) => `${v}°`, hint: "Horizontal, at 16:9", onInput: (v) => this.set((s) => (s.fov = v)) }),
           ),
           row("Invert vertical look", toggle(d.invertY, (v) => this.set((s) => (s.invertY = v)), "Invert vertical look")),
+          field(
+            "Aim assist",
+            segmented({ options: [{ value: 0, label: "Off" }, { value: 1, label: "Low" }, { value: 2, label: "Medium" }], value: d.aimAssist, onChange: (v) => this.set((s) => (s.aimAssist = v)) }),
+            "Slows the crosshair slightly while it is over an enemy",
+          ),
           ),
           card(
             "Input modes",
@@ -134,6 +139,8 @@ export class SettingsPanel {
             "Comfort & HUD",
           row("View bob", toggle(d.viewBob, (v) => this.set((s) => (s.viewBob = v)), "View bob"), "Weapon & camera movement while running"),
           row("Camera shake", toggle(d.cameraShake, (v) => this.set((s) => (s.cameraShake = v)), "Camera shake")),
+          row("Minimap", toggle(d.minimap, (v) => this.set((s) => (s.minimap = v)), "Minimap"), "Radar with teammates; enemies show briefly when they fire"),
+          row("Rotate minimap", toggle(d.minimapRotate, (v) => this.set((s) => (s.minimapRotate = v)), "Rotate minimap"), "Off keeps north up"),
           row("Damage numbers", toggle(d.damageNumbers, (v) => this.set((s) => (s.damageNumbers = v)), "Damage numbers"), "Show the damage dealt where each hit lands"),
           row("Bullet tracers", toggle(d.tracers, (v) => this.set((s) => (s.tracers = v)), "Bullet tracers"), "Glowing streaks on other players' rounds"),
           row("Show FPS counter", toggle(d.showFps, (v) => this.set((s) => (s.showFps = v)), "Show FPS counter")),

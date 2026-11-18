@@ -1,4 +1,5 @@
 import { PRIMARY_WEAPONS, WEAPONS, type Loadout, type WeaponId } from "@halogen/shared";
+import { FINISHES } from "../render/GunFinish";
 import { h } from "./dom";
 
 const STAT_LABELS: [keyof (typeof WEAPONS)["vanta"]["stats"], string][] = [
@@ -10,7 +11,45 @@ const STAT_LABELS: [keyof (typeof WEAPONS)["vanta"]["stats"], string][] = [
 ];
 
 /** Primary weapon selection cards + fixed sidearm line. */
-export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void) => {
+export interface FinishControl {
+  get: (id: WeaponId) => string;
+  set: (id: WeaponId, finish: string) => void;
+}
+
+/** Row of finish swatches for one weapon. */
+const finishRow = (id: () => WeaponId, fc: FinishControl, label: () => string) => {
+  const name = h("span", { class: "fin-name" });
+  const title = h("span", { class: "fin-weapon" });
+  const sw = h("div", { class: "fin-swatches" });
+  const paint = () => {
+    const cur = fc.get(id());
+    title.textContent = label();
+    name.textContent = FINISHES.find((f) => f.id === cur)?.name ?? "Factory";
+    for (const b of sw.children) b.classList.toggle("on", (b as HTMLElement).dataset.id === cur);
+  };
+  for (const f of FINISHES) {
+    const b = h(
+      "button",
+      {
+        class: `fin-swatch fin-${f.id}`,
+        style: `--fin:${f.color}`,
+        attrs: { type: "button", title: f.name, "aria-label": `${f.name} finish` },
+        onclick: () => {
+          fc.set(id(), f.id);
+          paint();
+        },
+      },
+      h("i", { class: "fin-chip" }),
+      h("span", null, f.name),
+    );
+    b.dataset.id = f.id;
+    sw.append(b);
+  }
+  paint();
+  return { el: h("div", { class: "fin-row" }, h("div", { class: "fin-head" }, title, name), sw), paint };
+};
+
+export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void, finish?: FinishControl) => {
   let value = { ...current };
   const cards = new Map<WeaponId, HTMLButtonElement>();
   const grid = h("div", { class: "weapons" });
@@ -28,6 +67,7 @@ export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void) 
             c.setAttribute("aria-pressed", String(cid === id));
           }
           onChange(value);
+          primaryFinish?.paint();
         },
       },
       h("div", null, h("div", { class: "w-role" }, w.role), h("div", { class: "w-name" }, w.name)),
@@ -43,6 +83,8 @@ export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void) 
     cards.set(id, card);
     grid.append(card);
   }
+  const primaryFinish = finish ? finishRow(() => value.primary, finish, () => WEAPONS[value.primary].name) : null;
+  const secondaryFinish = finish ? finishRow(() => value.secondary, finish, () => WEAPONS[value.secondary].name) : null;
   const sec = WEAPONS[value.secondary];
   return h(
     "div",
@@ -56,5 +98,7 @@ export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void) 
       h("div", null, h("div", { class: "w-role", style: "font-size:11px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;font-weight:600" }, sec.role), h("div", { class: "display", style: "font-size:17px;font-weight:600" }, sec.name)),
       h("span", { class: "tag teal" }, "Standard issue"),
     ),
+    finish ? h("p", { class: "section-title" }, "Finish") : null,
+    finish ? h("div", { class: "fin-card" }, primaryFinish!.el, secondaryFinish!.el) : null,
   );
 };

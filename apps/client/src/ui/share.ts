@@ -1,53 +1,24 @@
 import type { ServerInfo } from "@halogen/shared";
 import { h } from "./dom";
 
-/** Private / link-local ranges first, virtual adapters (WSL, Hyper-V: 172.16/12) last. */
-const lanRank = (u: string) => {
-  const host = (() => {
-    try {
-      return new URL(u).hostname;
-    } catch {
-      return u;
-    }
-  })();
-  if (host.startsWith("192.168.")) return 0;
-  if (host.startsWith("10.")) return 1;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return 3;
-  return 2;
-};
-
 export const isLoopback = (host: string) => host === "localhost" || host === "[::1]" || host === "::1" || host.startsWith("127.");
 
-/** "http://192.168.1.24:2567/" → "http://192.168.1.24:2567". */
+/** "https://x.hostingerpreview.com/" → "https://x.hostingerpreview.com". */
 export const displayUrl = (u: string) => u.replace(/\/+$/, "");
 
-/** Addresses friends open in their browser to reach this game, or null when unknown. */
-export const shareUrls = (info: ServerInfo | null): { urls: string[]; devHint: boolean } | null => {
-  if (info && info.urls.length) {
-    let urls = [...info.urls].sort((a, b) => lanRank(a) - lanRank(b));
-    // The game server doesn't serve the client (dev): friends open the page's own port on the host's LAN IP.
-    if (!info.clientServed) {
-      urls = urls.map((u) => {
-        try {
-          const x = new URL(u);
-          x.protocol = location.protocol;
-          x.port = location.port;
-          return `${x.origin}/`;
-        } catch {
-          return u;
-        }
-      });
-    }
-    return { urls: [...new Set(urls)].slice(0, 3), devHint: !info.clientServed && import.meta.env.DEV };
-  }
-  // No info endpoint: the address this page was opened on works for others unless it is loopback.
-  if (location.hostname && !isLoopback(location.hostname)) return { urls: [`${location.origin}/`], devHint: false };
-  return null;
+/**
+ * The public link friends open (Hostinger Preview via `npm run share`), or null:
+ * the page's own address when it was opened through the link, otherwise the
+ * link the server reports.
+ */
+export const inviteUrl = (info: ServerInfo | null): string | null => {
+  if (location.protocol === "https:" && location.hostname && !isLoopback(location.hostname)) return location.origin;
+  return info?.urls.find((u) => /^https:\/\//.test(u)) ?? null;
 };
 
 /**
  * Copy text. navigator.clipboard only exists in secure contexts (https or
- * localhost); a friend's LAN page is plain http, so fall back to a hidden
+ * localhost); on a plain-http page fall back to a hidden
  * textarea + execCommand("copy").
  */
 export const copyText = async (text: string): Promise<boolean> => {

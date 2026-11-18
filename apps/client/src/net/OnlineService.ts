@@ -48,7 +48,7 @@ export const detectServerUrl = (): Promise<string> => {
 
 /**
  * True when this page was served by the game server itself (`npm run host`, a
- * friend opening http://<host-ip>:2567/): the menu then opens on the Online tab
+ * a friend opening the Hostinger Preview link): the menu then opens on the Online tab
  * and joins the lobby channel right away so everyone shows up under "Players online".
  */
 export const servedByGameServer = async (): Promise<boolean> => {
@@ -324,7 +324,7 @@ const describe = (err: unknown, url: string) => {
     const local = /\/\/(localhost|127\.|\[::1\])/i.test(url);
     return local
       ? `Can't reach ${url} — is the game server running?`
-      : `Can't reach ${url} — is the game server running on that machine, are you on the same Wi-Fi, and is port ${NET.defaultPort} allowed through its firewall?`;
+      : `Can't reach ${url} — is the game server running (npm run share / npm run dev:server)? If you opened a Hostinger Preview link, the host may have stopped sharing.`;
   }
   return m || "Connection failed";
 };

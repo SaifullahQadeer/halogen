@@ -328,12 +328,13 @@ const weaponGeo = (id: WeaponId) => {
 const bandGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
 
 /** Per-avatar clone of a character material with dissolve + baked-AO injection (shared program). */
-const operatorMaterial = (src: THREE.Material, dissolve: { value: number }, unit: number): THREE.Material => {
+const operatorMaterial = (src: THREE.Material, dissolve: { value: number }, unit: number, rim: { value: THREE.Color }): THREE.Material => {
   const m = (src as THREE.MeshStandardMaterial).clone();
   const scale = { value: 60 * unit };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uDissolve = dissolve;
     shader.uniforms.uDissolveScale = scale;
+    shader.uniforms.uRim = rim;
     shader.uniforms.halAO = ambientUniforms.halAO;
     shader.uniforms.halAOExt = ambientUniforms.halAOExt;
     shader.vertexShader = shader.vertexShader
@@ -348,6 +349,7 @@ varying vec3 vBindPos;
 varying vec3 vHalWorld;
 uniform float uDissolve;
 uniform float uDissolveScale;
+uniform vec3 uRim;
 ${ambientParsGLSL}
 float halH(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`,
       )
@@ -355,9 +357,14 @@ float halH(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 4
         "#include <color_fragment>",
         "#include <color_fragment>\nif (uDissolve > 0.0) { if (halH(floor(vBindPos * uDissolveScale)) < uDissolve) discard; }",
       )
-      .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${ambientApply(0.65)}`);
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${ambientApply(0.65)}`)
+      // Team highlight: a fresnel rim in the team colour (uniform-driven, black = off, no recompile).
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRim * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.6);",
+      );
   };
-  m.customProgramCacheKey = () => "hal-operator-1";
+  m.customProgramCacheKey = () => "hal-operator-2";
   return m;
 };
 
@@ -373,6 +380,9 @@ export class RiggedAvatar {
   private readonly death: THREE.AnimationAction | null;
   private readonly weights = new Map<ClipKey, number>();
   private readonly dissolve = { value: 0 };
+  /** Team highlight rim colour x strength (see operatorMaterial); black = none. */
+  private readonly rim = { value: new THREE.Color(0, 0, 0) };
+  private rimKey = "";
   private readonly weapons = new Map<WeaponId, THREE.Object3D>();
   /** Scanned guns use their own textured materials (no dissolve): hidden as the body dissolves. */
   private readonly scannedGuns = new Set<WeaponId>();
@@ -409,12 +419,22 @@ export class RiggedAvatar {
   private leanS = 0;
   private stepPhase = Math.random() * 10;
   private deathDir = 1;
+  /** Legs' facing: follows the aim yaw with a lag (the spine twists to make up the rest). */
+  private bodyYaw = NaN;
+  private lastYaw = NaN;
+  private turnRate = 0;
+  private lastFwd = 0;
+  private accelS = 0;
+  private bank = 0;
+  private pitchLean = 0;
+  /** Aim yaw minus body yaw, added through the spine in finish(). */
+  private twist = 0;
 
   constructor(
     readonly id: string,
     color: number,
     lib: OperatorLibrary,
-    showcase = false,
+    private readonly showcase = false,
   ) {
     const v = (this.variant = lib.variants[variantSeq++ % lib.variants.length]);
     // Matches draw the light LOD; the lobby close-up gets the full-detail model.
@@ -428,7 +448,7 @@ export class RiggedAvatar {
       const conv = (m: THREE.Material) => {
         let out = cache.get(m);
         if (!out) {
-          cache.set(m, (out = operatorMaterial(m, this.dissolve, v.unit)));
+          cache.set(m, (out = operatorMaterial(m, this.dissolve, v.unit, this.rim)));
           this.materials.push(out);
         }
         return out;
@@ -520,6 +540,14 @@ export class RiggedAvatar {
     this.sinceShot = 0;
   }
 
+  /** Team identification: rim light in `color` at `strength` (0 = off). */
+  setHighlight(color: number, strength: number) {
+    const key = `${color}:${strength}`;
+    if (key === this.rimKey) return;
+    this.rimKey = key;
+    this.rim.value.set(color).convertSRGBToLinear().multiplyScalar(strength);
+  }
+
   update(p: PlayerSnapshot, pos: THREE.Vector3, yaw: number, pitch: number, dt: number) {
     this.setWeapon(p.weapon);
     this.root.position.copy(pos);
@@ -527,6 +555,9 @@ export class RiggedAvatar {
     this.sinceShot += dt;
 
     if (!p.alive) {
+      this.twist = 0;
+      this.bodyYaw = NaN;
+      this.root.rotation.set(0, yaw, 0);
       this.dieUpdate(dt);
       if (this.procedural) this.proceduralDeath();
       this.finish(yaw, 0, dt);
@@ -545,13 +576,15 @@ export class RiggedAvatar {
       this.proceduralPose(p, yaw, pitch, dt);
       return;
     }
+    this.bodyMotion(p, yaw, dt);
 
     // Local velocity → directional weights.
     const vx = p.vel.x,
       vz = p.vel.z;
     const speed = Math.hypot(vx, vz);
-    const sy = Math.sin(yaw),
-      cy = Math.cos(yaw);
+    // Leg clips follow the legs' facing (bodyMotion), not the aim.
+    const sy = Math.sin(this.bodyYaw),
+      cy = Math.cos(this.bodyYaw);
     const fwd = -(sy * vx + cy * vz);
     const side = cy * vx - sy * vz;
     const moving = THREE.MathUtils.smoothstep(speed, 0.25, 1.4);
@@ -658,6 +691,55 @@ export class RiggedAvatar {
     this.finish(yaw, pitch, dt);
   }
 
+  /**
+   * Body facing and weight shift: the legs follow the aim with a short lag (standing
+   * still they only turn once the aim is ~50° off, like a step-turn), the spine twists
+   * to keep the gun on the aim, and the body banks into turns and leans with
+   * acceleration. Purely visual: hitboxes stay upright capsules.
+   */
+  private bodyMotion(p: PlayerSnapshot, yaw: number, dt: number) {
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    // The lobby model is posed facing the camera: no leg lag or lean there.
+    if (this.showcase || Number.isNaN(this.bodyYaw) || dt <= 0) {
+      this.twist = 0;
+      this.bodyYaw = this.lastYaw = yaw;
+      return;
+    }
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    const moving = THREE.MathUtils.smoothstep(speed, 0.3, 1.6);
+    let diff = wrap(yaw - this.bodyYaw);
+    // Moving: legs catch up quickly. Still: hold until the twist gets large, then turn.
+    const limit = 0.85;
+    // Standing: a step-turn starts once the aim is ~40° off and runs until the feet line up.
+    const still = moving <= 0.05;
+    if (still && Math.abs(diff) > 0.7) this.turning = true;
+    if (!still || Math.abs(diff) < 0.06) this.turning = still && this.turning && Math.abs(diff) >= 0.06;
+    const rate = !still ? 7 + 8 * moving : this.turning ? 6 : 0;
+    if (rate > 0) this.bodyYaw = wrap(this.bodyYaw + diff * (1 - Math.exp(-rate * dt)));
+    diff = wrap(yaw - this.bodyYaw);
+    // Never let the spine twist past the limit (fast flicks drag the legs along).
+    if (Math.abs(diff) > limit) this.bodyYaw = wrap(yaw - Math.sign(diff) * limit);
+    this.twist = wrap(yaw - this.bodyYaw);
+
+    // Turn rate (rad/s) and forward acceleration, both smoothed.
+    const yr = wrap(yaw - this.lastYaw) / dt;
+    this.lastYaw = yaw;
+    this.turnRate = damp(this.turnRate, THREE.MathUtils.clamp(yr, -8, 8), 10, dt);
+    const sy = Math.sin(this.bodyYaw),
+      cy = Math.cos(this.bodyYaw);
+    const fwd = -(sy * p.vel.x + cy * p.vel.z);
+    const acc = (fwd - this.lastFwd) / dt;
+    this.lastFwd = fwd;
+    this.accelS = damp(this.accelS, THREE.MathUtils.clamp(acc, -30, 30), 6, dt);
+    const grounded = p.grounded && !p.sliding ? 1 : 0;
+    // Lean into the turn (stronger at speed), and forward while speeding up.
+    this.bank = damp(this.bank, grounded * THREE.MathUtils.clamp(this.turnRate * speed * 0.011, -0.13, 0.13), 8, dt);
+    this.pitchLean = damp(this.pitchLean, grounded * THREE.MathUtils.clamp(-this.accelS * 0.006, -0.07, 0.05), 6, dt);
+    this.root.rotation.order = "YXZ";
+    this.root.rotation.set(this.pitchLean, this.bodyYaw, this.bank);
+  }
+  private turning = false;
+
   /** Mixer, then additive aim pitch + recoil through the spine, then the muzzle point. */
   private finish(yaw: number, pitch: number, dt: number) {
     // The aim pitch below is added on top of the pose. Reset the spine first: with no clip
@@ -667,8 +749,19 @@ export class RiggedAvatar {
     this.recoil = damp(this.recoil, 0, 18, dt);
     if (this.deathT < 0) {
       // Only the ancestor chains are refreshed here; the renderer updates the rest.
-      const right = _v1.set(Math.cos(yaw), 0, -Math.sin(yaw));
       const share = [0.34, 0.4, 0.26];
+      // Aim yaw the legs haven't turned to yet, spread through the spine (world up axis).
+      if (Math.abs(this.twist) > 1e-4) {
+        for (let i = 0; i < this.spine.length; i++) {
+          const b = this.spine[i];
+          if (!b?.parent) continue;
+          b.parent.updateWorldMatrix(true, false);
+          _q2.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld)).invert();
+          const up = _v2.set(0, 1, 0).applyQuaternion(_q2).normalize();
+          b.quaternion.premultiply(_q1.setFromAxisAngle(up, this.twist * share[i]));
+        }
+      }
+      const right = _v1.set(Math.cos(yaw), 0, -Math.sin(yaw));
       for (let i = 0; i < this.spine.length; i++) {
         const b = this.spine[i];
         if (!b?.parent) continue;

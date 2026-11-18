@@ -19,10 +19,10 @@ export const PLAYER = {
 } as const;
 
 export const MOVE = {
-  walkSpeed: 5.6,
-  sprintSpeed: 7.8,
-  crouchSpeed: 2.9,
-  adsSpeed: 3.6,
+  walkSpeed: 6.6,
+  sprintSpeed: 9.2,
+  crouchSpeed: 3.4,
+  adsSpeed: 4.3,
   /** Ground acceleration: ~0.11 s to walk speed — responsive without twitchy starts. */
   groundAccel: 52,
   airAccel: 14,
