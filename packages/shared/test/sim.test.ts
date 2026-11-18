@@ -424,3 +424,30 @@ describe("team deathmatch", () => {
     expect(b.alive).toBe(false);
   });
 });
+
+describe("running smoothness", () => {
+  it("never snags to a stop on open floor (no wall contact)", () => {
+    let spurious = 0;
+    for (const mapId of [KILN.id, DEPOT.id]) {
+      const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", mapId, timeLimit: 0, killLimit: 999, botCount: 0 }, 3);
+      const c = (w as unknown as { physics: { controller: { numComputedCollisions(): number; computedCollision(i: number): { normal1: { y: number } } } } }).physics.controller;
+      const p = addHuman(w, "runner");
+      for (let run = 0; run < 12; run++) {
+        (w as unknown as { spawn(p: SimPlayer): void }).spawn(p);
+        const yaw = (run / 12) * Math.PI * 2;
+        let prev = 0;
+        for (let t = 0; t < 150; t++) {
+          w.step(new Map([["runner", { ...emptyInput(), seq: t + 1, moveZ: 1, yaw, pitch: 0, buttons: run % 2 ? Btn.Sprint : 0 }]]) as never);
+          const sp = Math.hypot(p.vel.x, p.vel.z);
+          if (t > 20 && p.grounded && prev > MOVE.walkSpeed * 0.9 && sp < prev * 0.75) {
+            let wall = false;
+            for (let i = 0; i < c.numComputedCollisions(); i++) if (Math.abs(c.computedCollision(i).normal1.y) < 0.7) wall = true;
+            if (!wall) spurious++;
+          }
+          prev = sp;
+        }
+      }
+    }
+    expect(spurious).toBeLessThanOrEqual(2);
+  });
+});

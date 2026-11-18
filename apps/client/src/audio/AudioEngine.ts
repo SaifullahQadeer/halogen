@@ -1,4 +1,6 @@
 import type { WeaponId } from "@halogen/shared";
+import { FOLEY_IDS, renderFoley, renderShot, tailOf, tailSteps, type FoleyId, type TailKind } from "./GunSynth";
+import type { GunJob } from "./gunWorker";
 
 interface Vec {
   x: number;
@@ -103,16 +105,17 @@ export class AudioEngine {
   private flatVoices: Voice[] = [];
 
   /** Procedural stereo impulse response: sparse early reflections + exponential tail. */
-  private impulseResponse(seconds: number): AudioBuffer {
+  private impulseResponse(seconds: number, shed = false): AudioBuffer {
     const ctx = this.ctx!;
     const n = Math.floor(ctx.sampleRate * seconds);
     const buf = ctx.createBuffer(2, n, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const d = buf.getChannelData(ch);
       for (let i = 0; i < n; i++) {
-        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2) * 0.35;
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, shed ? 2.2 : 3.2) * (shed ? 0.42 : 0.35);
       }
-      for (const [ms, g] of [[23, 0.6], [41, 0.45], [67, 0.38], [96, 0.3], [140, 0.22], [210, 0.16]]) {
+      const taps = shed ? [[7, 0.7], [13, 0.6], [19, 0.55], [27, 0.45], [36, 0.4], [48, 0.32], [61, 0.26], [77, 0.2]] : [[23, 0.6], [41, 0.45], [67, 0.38], [96, 0.3], [140, 0.22], [210, 0.16]];
+      for (const [ms, g] of taps) {
         const i = Math.floor(((ms + ch * 7) / 1000) * ctx.sampleRate);
         if (i < n) d[i] += g * (Math.random() < 0.5 ? -1 : 1);
       }
@@ -136,6 +139,114 @@ export class AudioEngine {
   private enclosure = 0;
   setEnclosure(cover: number) {
     this.enclosure += (Math.min(1, Math.max(0, cover)) - this.enclosure) * 0.1;
+    if (this.ctx && this.roomOut) {
+      const t = this.ctx.currentTime;
+      this.roomOut.gain.setTargetAtTime(0.85 * (1 - this.enclosure * 0.8), t, 0.12);
+      this.roomIn.gain.setTargetAtTime(1.0 * this.enclosure, t, 0.12);
+    }
+  }
+  private roomOut!: GainNode;
+  private roomIn!: GainNode;
+  /** Sample-synthesised gun sounds (GunSynth), filled in the background after unlock. */
+  private gun = {
+    local: {} as Partial<Record<WeaponId, AudioBuffer[]>>,
+    near: {} as Partial<Record<WeaponId, AudioBuffer[]>>,
+    tailOut: {} as Partial<Record<TailKind, AudioBuffer[]>>,
+    tailIn: {} as Partial<Record<TailKind, AudioBuffer[]>>,
+    foley: {} as Partial<Record<FoleyId, AudioBuffer>>,
+  };
+  private toBuffer(chs: Float32Array[]) {
+    const ctx = this.ctx!;
+    const b = ctx.createBuffer(chs.length, chs[0].length, ctx.sampleRate);
+    chs.forEach((c, i) => b.getChannelData(i).set(c));
+    return b;
+  }
+  /**
+   * Render the gun bank on a worker thread (no main-thread hitch); each sound becomes
+   * available as soon as it is done. Without workers, fall back to chunked rendering.
+   */
+  private renderGunBank() {
+    const sr = this.ctx!.sampleRate;
+    try {
+      const worker = new Worker(new URL("./gunWorker.ts", import.meta.url), { type: "module" });
+      const pending = { local: {} as Record<string, AudioBuffer[]>, near: {} as Record<string, AudioBuffer[]>, out: {} as Record<string, AudioBuffer[]>, in: {} as Record<string, AudioBuffer[]> };
+      worker.onmessage = (e: MessageEvent<GunJob>) => {
+        const m = e.data;
+        if (m.kind === "done") {
+          worker.terminate();
+          return;
+        }
+        const buf = this.toBuffer(m.chs);
+        if (m.kind === "shot") {
+          const bucket = m.local ? pending.local : pending.near;
+          (bucket[m.weapon] ??= [])[m.v] = buf;
+          if (bucket[m.weapon].filter(Boolean).length === 4) (m.local ? this.gun.local : this.gun.near)[m.weapon] = bucket[m.weapon];
+        } else if (m.kind === "tail") {
+          const bucket = m.indoor ? pending.in : pending.out;
+          (bucket[m.tail] ??= [])[m.v] = buf;
+          if (bucket[m.tail].filter(Boolean).length === 2) (m.indoor ? this.gun.tailIn : this.gun.tailOut)[m.tail] = bucket[m.tail];
+        } else this.gun.foley[m.id as FoleyId] = buf;
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        void this.renderGunBankChunked();
+      };
+      worker.postMessage({ sr });
+    } catch {
+      void this.renderGunBankChunked();
+    }
+  }
+
+  /** Fallback: the same bank on the main thread, a piece at a time. */
+  private async renderGunBankChunked() {
+    const sr = this.ctx!.sampleRate;
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const weapons: WeaponId[] = ["vanta", "sting", "breaker", "ravager", "lance"];
+    let seed = 1;
+    for (const w of weapons) {
+      const local: AudioBuffer[] = [],
+        near: AudioBuffer[] = [];
+      for (let v = 0; v < 4; v++) {
+        local.push(this.toBuffer(renderShot(w, sr, seed++ * 7919, v, true)));
+        await pause();
+        near.push(this.toBuffer(renderShot(w, sr, seed++ * 7919, v, false)));
+        await pause();
+      }
+      this.gun.local[w] = local;
+      this.gun.near[w] = near;
+      const k = tailOf(w);
+      if (!this.gun.tailOut[k]) {
+        for (const indoor of [false, true]) {
+          const bufs: AudioBuffer[] = [];
+          for (const v of [0, 1]) {
+            const st = tailSteps(k, indoor, sr, seed++ * 104729, v);
+            st.left();
+            await pause();
+            st.right();
+            await pause();
+            bufs.push(this.toBuffer(st.done()));
+          }
+          (indoor ? this.gun.tailIn : this.gun.tailOut)[k] = bufs;
+        }
+      }
+    }
+    for (const id of FOLEY_IDS) {
+      this.gun.foley[id] = this.toBuffer(renderFoley(id, sr, seed++ * 31337));
+      await pause();
+    }
+  }
+  /** Play a rendered buffer into an output chain at time `t`. */
+  private play(buf: AudioBuffer, dest: AudioNode, t: number, gain = 1, rate = 1) {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    if (gain !== 1) {
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      src.connect(g).connect(dest);
+    } else src.connect(dest);
+    src.start(t);
   }
   private ambienceStarted = false;
   private volumes = { master: 0.8, sfx: 0.9, ambience: 0.5 };
@@ -145,13 +256,24 @@ export class AudioEngine {
     if (!this.ctx) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC({ latencyHint: "interactive" });
+      // Master: compressor glues heavy fights, then a soft-clip limiter (linear to 0.6,
+      // tanh above) so peaks round off instead of crackling.
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 10;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.003;
-      comp.release.value = 0.15;
-      comp.connect(this.ctx.destination);
+      comp.threshold.value = -10;
+      comp.knee.value = 6;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.14;
+      const limiter = this.ctx.createWaveShaper();
+      const curve = new Float32Array(2049);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i / 2048) * 2 - 1;
+        const a = Math.abs(x);
+        curve[i] = Math.sign(x) * (a <= 0.6 ? a : 0.6 + 0.4 * Math.tanh((a - 0.6) / 0.4));
+      }
+      limiter.curve = curve;
+      limiter.oversample = "2x";
+      comp.connect(limiter).connect(this.ctx.destination);
       this.master = this.ctx.createGain();
       this.master.connect(comp);
       this.sfx = this.ctx.createGain();
@@ -167,12 +289,21 @@ export class AudioEngine {
       this.reverb.buffer = this.impulseResponse(1.9);
       this.reverbSend = this.ctx.createGain();
       this.reverbSend.gain.value = 0.9;
-      this.reverbSend.connect(this.reverb);
+      // Two spaces, crossfaded by the listener's enclosure: the open yard and a tight shed.
+      this.roomOut = this.ctx.createGain();
+      this.roomOut.gain.value = 0.85;
+      this.roomIn = this.ctx.createGain();
+      this.roomIn.gain.value = 0;
+      const shed = this.ctx.createConvolver();
+      shed.buffer = this.impulseResponse(0.75, true);
+      this.reverbSend.connect(this.roomOut).connect(this.reverb);
+      this.reverbSend.connect(this.roomIn).connect(shed);
       this.reverb.connect(this.master);
+      shed.connect(this.master);
       this.applyVolumes();
       this.synth = this.ctx;
       this.buildVoices();
-      void this.renderShotBank();
+      this.renderGunBank();
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
   }
@@ -327,8 +458,27 @@ export class AudioEngine {
     // Air absorption + more room as the source gets further away; own shots ring under a roof.
     const lp = at ? Math.max(900, 16000 * Math.exp(-d / 40)) : 0;
     const room = at ? 0.18 + Math.min(0.5, d / 90) + this.enclosure * 0.12 : 0.14 + this.enclosure * 0.34;
-    const dest = this.out(at, at ? 0.95 : 0.58, 4, room, lp, VOICES[weapon].len + 0.3);
+    const dest = this.out(at, at ? 0.95 : 0.58, 4, room, lp, 2.8); // held for the whole tail
     const kind: ShotKind = !at ? "local" : d > 25 ? "far" : "near";
+    const bank = (at ? this.gun.near : this.gun.local)[weapon];
+    const tk = tailOf(weapon);
+    const outs = this.gun.tailOut[tk],
+      ins = this.gun.tailIn[tk];
+    if (bank && outs && ins) {
+      let i = (Math.random() * bank.length) | 0;
+      if (i === this.lastTake) i = (i + 1) % bank.length;
+      this.lastTake = i;
+      const rate = 0.975 + Math.random() * 0.05;
+      // Far away, the report is mostly tail: the crack is absorbed long before the rumble.
+      const far = at ? Math.min(1, Math.max(0, (d - 12) / 45)) : 0;
+      this.play(bank[i], dest, t, 1 - far * 0.65, rate);
+      const enc = this.enclosure;
+      const j = (Math.random() * 2) | 0;
+      const tailGain = (at ? 0.9 + far * 0.6 : 0.75) * 0.9;
+      if (enc < 0.95) this.play(outs[j], dest, t + 0.004, tailGain * (1 - enc), rate);
+      if (enc > 0.05) this.play(ins[j], dest, t + 0.002, tailGain * enc, rate);
+      return;
+    }
     const takes = this.shotBank[weapon]?.[kind];
     if (takes) {
       // Never the same take twice in a row: automatic fire must not sound like a loop.
@@ -512,6 +662,46 @@ export class AudioEngine {
   reload(weapon: WeaponId, duration: number) {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
+    const F = this.gun.foley;
+    if (F.magIn && F.boltRelease && F.shellIn && F.pumpFwd) {
+      const dest = this.out(null, 0.62, 1, 0.06, 0, duration + 0.6);
+      const at = (f: number) => t + duration * f;
+      const put = (id: FoleyId, time: number, g = 1) => {
+        const b = F[id];
+        if (b) this.play(b, dest, time, g, 0.97 + Math.random() * 0.06);
+      };
+      switch (weapon) {
+        case "breaker":
+        case "ravager":
+          for (let k = 0; k < 4; k++) put("shellIn", at(0.12 + k * 0.155), 0.9);
+          if (weapon === "breaker") {
+            put("pumpBack", at(0.86));
+            put("pumpFwd", at(0.86) + 0.15);
+          } else put("boltRelease", at(0.9), 0.9);
+          break;
+        case "lance":
+          put("magRelease", at(0.1));
+          put("magOut", at(0.13));
+          put("magIn", at(0.74));
+          put("boltUp", at(0.85));
+          put("boltBack", at(0.85) + 0.07);
+          put("boltFwd", at(0.92));
+          put("boltDown", at(0.92) + 0.12);
+          break;
+        case "sting":
+          put("magRelease", at(0.08), 0.8);
+          put("magOut", at(0.11), 0.8);
+          put("magIn", at(0.72), 0.85);
+          put("slideRelease", at(0.9));
+          break;
+        default:
+          put("magRelease", at(0.1));
+          put("magOut", at(0.13));
+          put("magIn", at(0.74));
+          put("boltRelease", at(0.9));
+      }
+      return;
+    }
     const dest = this.out(null, 0.5, 1, 0.05, 0, duration + 0.4);
     const at = (f: number) => t + duration * f;
     const click = (time: number, hz: number, g = 0.6, q = 6) => this.noiseBurst(dest, time, 0.04, "bandpass", hz, q, g, 0.035);
@@ -573,6 +763,20 @@ export class AudioEngine {
   pump(weapon: WeaponId) {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
+    const F = this.gun.foley;
+    if (F.pumpBack && F.pumpFwd && F.boltBack && F.boltFwd) {
+      const dest = this.out(null, 0.55, 1, 0.05, 0, 1.4);
+      if (weapon === "breaker") {
+        this.play(F.pumpBack, dest, t + 0.28);
+        this.play(F.pumpFwd, dest, t + 0.43);
+      } else {
+        if (F.boltUp) this.play(F.boltUp, dest, t + 0.24, 0.8);
+        this.play(F.boltBack, dest, t + 0.34);
+        this.play(F.boltFwd, dest, t + 0.56);
+        if (F.boltDown) this.play(F.boltDown, dest, t + 0.7, 0.8);
+      }
+      return;
+    }
     const dest = this.out(null, 0.42, 1, 0.04, 0, 1.4);
     const click = (dt: number, hz: number, g: number, q = 5) => this.noiseBurst(dest, t + dt, 0.05, "bandpass", hz, q, g, 0.045);
     if (weapon === "breaker") {

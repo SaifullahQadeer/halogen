@@ -171,7 +171,10 @@ export function simulateMovement(
   // Collide & slide against the map with Rapier's character controller.
   syncCollider(p);
   desired.x = p.vel.x * dt;
-  desired.y = p.vel.y * dt;
+  // Grounded and not jumping: no push into the floor (snap-to-ground keeps the feet down on
+  // slopes and steps). Driving the capsule into the floor every tick made the controller
+  // report occasional zero moves, felt as stutter while running.
+  desired.y = p.grounded && !jumped && p.vel.y <= 0 ? 0 : p.vel.y * dt;
   desired.z = p.vel.z * dt;
   const c = phys.controller;
   if (jumped) c.disableSnapToGround();

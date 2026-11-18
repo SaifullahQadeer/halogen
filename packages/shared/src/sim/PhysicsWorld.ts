@@ -4,6 +4,9 @@ import { quatYTo } from "../maps/builders";
 import type { MapDef, MaterialId } from "../maps/types";
 import type { Vec3 } from "../math";
 
+/** Character-controller skin: the capsule floats this far above whatever it stands on. */
+export const KCC_OFFSET = 0.02;
+
 let initPromise: Promise<void> | null = null;
 
 /** Initialise the Rapier WASM module once per process / page. */
@@ -54,7 +57,7 @@ export class PhysicsWorld {
       const col = this.world.createCollider(desc);
       this.materials.set(col.handle, c.mat);
     }
-    const c = this.world.createCharacterController(0.02);
+    const c = this.world.createCharacterController(KCC_OFFSET);
     c.setUp({ x: 0, y: 1, z: 0 });
     c.setSlideEnabled(true);
     c.enableAutostep(MOVE.stepHeight, 0.15, false);
