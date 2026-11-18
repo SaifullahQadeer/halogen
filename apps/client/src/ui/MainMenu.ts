@@ -151,7 +151,7 @@ export class MainMenu {
     clear(this.chip);
     this.chip.append(
       h("span", { class: `chip-dot${m.mode === "tdm" ? " red" : ""}` }),
-      h("div", null, h("b", null, d.playerName || "Operator"), h("small", null, m.mode === "tdm" ? `${TEAM_NAMES[0]} team` : "Free-for-all")),
+      h("div", null, h("b", null, d.playerName || "Operator"), h("small", null, m.mode === "tdm" ? TEAM_NAMES[0] : "Free-for-all")),
     );
     clear(this.cta);
     this.cta.append(

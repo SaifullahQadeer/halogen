@@ -1,4 +1,4 @@
-import type { PlayerSnapshot, WorldSnapshot } from "@halogen/shared";
+import { TEAM_COLORS, TEAM_NAMES, teamIndex, type PlayerSnapshot, type WorldSnapshot } from "@halogen/shared";
 import { h, hex } from "./dom";
 
 export const rankPlayers = (players: PlayerSnapshot[]) =>
@@ -45,17 +45,51 @@ export const scoreTable = (players: PlayerSnapshot[], localId: string) => {
   );
 };
 
+/** Team A (blue, index 1) first, then Team B (red, index 0): the match lobby's order. */
+const TEAM_ORDER = [1, 0] as const;
+
+/**
+ * Team modes: one section per team (name, team score, player count, its own
+ * ranked table) so everyone sees at a glance who is on which side. FFA: one table.
+ */
+export const scoreTables = (snap: WorldSnapshot, localId: string) => {
+  if (snap.mode !== "tdm") return scoreTable(snap.players, localId);
+  const myTeam = teamIndex(snap.players.find((p) => p.id === localId)?.color ?? -1);
+  return h(
+    "div",
+    { class: "sb-teams" },
+    TEAM_ORDER.map((t) => {
+      const players = snap.players.filter((p) => teamIndex(p.color) === t);
+      return h(
+        "section",
+        { class: `sb-team${t === myTeam ? " mine" : ""}`, style: `--team:${hex(TEAM_COLORS[t])}` },
+        h(
+          "div",
+          { class: "sb-team-head" },
+          h("b", null, TEAM_NAMES[t]),
+          t === myTeam ? h("span", { class: "sb-you" }, "Your team") : null,
+          h("span", { class: "sb-count" }, `${players.length} ${players.length === 1 ? "player" : "players"}`),
+          h("strong", null, String(snap.teamScores[t])),
+        ),
+        players.length ? scoreTable(players, localId) : h("div", { class: "sb-empty" }, "Nobody on this team"),
+      );
+    }),
+  );
+};
+
 /** Hold-to-show scoreboard; rebuilt at a low rate while visible. */
 export class Scoreboard {
   readonly el: HTMLElement;
   private body: HTMLElement;
   private sub: HTMLElement;
+  private title: HTMLElement;
   private lastBuild = 0;
 
-  constructor(mapName: string) {
+  constructor(private readonly mapName: string) {
     this.body = h("div");
     this.sub = h("span");
-    this.el = h("div", { class: "scoreboard panel hidden" }, h("div", { class: "sb-head" }, h("h3", null, `Free-for-all · ${mapName}`), this.sub), this.body);
+    this.title = h("h3", null, mapName);
+    this.el = h("div", { class: "scoreboard panel hidden" }, h("div", { class: "sb-head" }, this.title, this.sub), this.body);
   }
 
   update(visible: boolean, snap: WorldSnapshot, localId: string) {
@@ -64,7 +98,9 @@ export class Scoreboard {
     const now = performance.now();
     if (now - this.lastBuild < 250) return;
     this.lastBuild = now;
+    // The snapshot's mode is the server's (the online prediction world always runs FFA).
+    this.title.textContent = `${snap.mode === "tdm" ? "Team deathmatch" : "Free-for-all"} · ${this.mapName}`;
     this.sub.textContent = `First to ${snap.killLimit}`;
-    this.body.replaceChildren(scoreTable(snap.players, localId));
+    this.body.replaceChildren(scoreTables(snap, localId));
   }
 }

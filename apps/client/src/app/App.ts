@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Room } from "@colyseus/sdk";
 import { getMap, initPhysics, type MapDef, type MatchSettings, MAPS, TEAM_COLORS } from "@halogen/shared";
 import { MenuStage } from "./MenuStage";
+import { VersionCheck } from "./VersionCheck";
 import { AudioEngine } from "../audio/AudioEngine";
 import { Input } from "../core/Input";
 import { Settings } from "../core/Settings";
@@ -53,6 +54,7 @@ export class App {
   private last = performance.now();
   private menuTime = 0;
   private lastMatch: { match: MatchSettings; name: string } | null = null;
+  private version: VersionCheck | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -125,6 +127,11 @@ export class App {
     // Opened from the game server itself (a friend's LAN link): straight to Online, so the
     // lobby channel is joined and everyone shows up under "Players online" at once.
     this.showMenu((await served) ? "online" : "play");
+    // A newer build on the server: reload at once in the menus, after the match otherwise.
+    this.version = new VersionCheck(() => {
+      if (this.state === "match") this.game?.notify("A new version of HALOGEN is ready: it loads when you return to the menu");
+      else location.reload();
+    });
     requestAnimationFrame(this.loop);
     if (import.meta.env.DEV) {
       const self = this;
@@ -242,6 +249,10 @@ export class App {
   }
 
   private showMenu(section: Section = "play") {
+    if (this.version?.available) {
+      location.reload();
+      return;
+    }
     this.state = "menu";
     this.gfx.showViewmodel = false;
     this.stage ??= new MenuStage(this.gfx, TEAM_COLORS[0]);

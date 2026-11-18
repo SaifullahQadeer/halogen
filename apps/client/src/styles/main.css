@@ -534,6 +534,17 @@ table.sb td { padding: 10px 14px; border-top: 1px solid var(--line); text-align:
 table.sb td.rank { width: 44px; color: var(--muted); font-family: var(--font-display); }
 table.sb tr.me td { background: rgba(255, 122, 46, 0.1); }
 table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+/* Team modes: one section per team. */
+.sb-teams { display: grid; gap: var(--s-3); padding: var(--s-3); }
+.sb-team { border: 1px solid var(--line); border-top: 3px solid var(--team); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--team) 6%, transparent); }
+.sb-team.mine { border-color: color-mix(in srgb, var(--team) 55%, var(--line)); }
+.sb-team-head { display: flex; align-items: center; gap: var(--s-3); padding: 10px 14px; background: color-mix(in srgb, var(--team) 14%, transparent); }
+.sb-team-head b { font-family: var(--font-display); font-size: 15px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--team); }
+.sb-team-head .sb-you { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+.sb-team-head .sb-count { color: var(--muted); font-size: 12px; margin-left: auto; }
+.sb-team-head strong { font-family: var(--font-display); font-size: 22px; min-width: 2ch; text-align: right; color: var(--team); }
+.sb-team table.sb th { padding-top: 6px; padding-bottom: 6px; }
+.sb-empty { padding: 12px 14px; color: var(--muted); font-size: 13px; }
 .pname { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .pdot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
 .pbadge { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; padding: 2px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); color: var(--muted); }

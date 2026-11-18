@@ -3,7 +3,7 @@ import type { Input } from "../core/Input";
 import type { Settings } from "../core/Settings";
 import { h, hex } from "./dom";
 import { loadoutPicker } from "./LoadoutPicker";
-import { rankPlayers, scoreTable } from "./Scoreboard";
+import { rankPlayers, scoreTables } from "./Scoreboard";
 import { SettingsPanel } from "./SettingsPanel";
 
 export const clickToPlay = (text: string, sub: string, onClick: () => void) =>
@@ -166,7 +166,7 @@ export const resultsScreen = (snap: WorldSnapshot, localId: string, cb: ResultsC
     "div",
     { class: "screen results" },
     h("h1", { class: `r-title${won ? " win" : ""}` }, won ? "Victory" : "Match over"),
-    h("p", { class: "r-sub" }, team >= 0 ? `${winTeam >= 0 ? `${TEAM_NAMES[winTeam]} team wins` : "Draw"} · Red ${snap.teamScores[0]} : ${snap.teamScores[1]} Blue · You placed ${place}${suffix}` : won ? "You topped the board." : winner ? `${winner.name} wins with ${winner.kills} kills · You placed ${place}${suffix}` : `You placed ${place}${suffix}`),
+    h("p", { class: "r-sub" }, team >= 0 ? `${winTeam >= 0 ? `${TEAM_NAMES[winTeam]} wins` : "Draw"} · ${TEAM_NAMES[1]} ${snap.teamScores[1]} : ${snap.teamScores[0]} ${TEAM_NAMES[0]} · You placed ${place}${suffix}` : won ? "You topped the board." : winner ? `${winner.name} wins with ${winner.kills} kills · You placed ${place}${suffix}` : `You placed ${place}${suffix}`),
     h(
       "div",
       { class: "r-stats" },
@@ -177,7 +177,7 @@ export const resultsScreen = (snap: WorldSnapshot, localId: string, cb: ResultsC
       stat(acc, "Accuracy"),
       stat(String(me.headshots), "Headshots"),
     ),
-    h("div", { class: "panel" }, scoreTable(snap.players, localId)),
+    h("div", { class: "panel" }, scoreTables(snap, localId)),
     cb.online
       ? h(
           "div",

@@ -231,6 +231,11 @@ export class ClientGame {
   }
 
   /** Dev-only: run the match without pointer lock (automated browser tests). */
+  /** Short HUD notice (used by the app, e.g. "new version ready"). */
+  notify(text: string) {
+    this.hud.info(text);
+  }
+
   debugStart() {
     this.input.bypassLock = true;
     this.hideOverlay();

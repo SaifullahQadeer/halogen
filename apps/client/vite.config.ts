@@ -98,8 +98,22 @@ const assetTools = (): Plugin => ({
   },
 });
 
-export default defineConfig({
-  plugins: [assetTools()],
+/**
+ * Build id for the client's update check (VersionCheck.ts): baked into the
+ * bundle and written to dist/version.json, so open tabs notice a newer build.
+ */
+const BUILD_ID = process.env.HALOGEN_BUILD_ID || Date.now().toString(36);
+const versionFile = (): Plugin => ({
+  name: "halogen-version",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD_ID }) });
+  },
+});
+
+export default defineConfig(({ command }) => ({
+  define: { __BUILD_ID__: JSON.stringify(command === "build" ? BUILD_ID : "dev") },
+  plugins: [assetTools(), versionFile()],
   server: { port: 5173, strictPort: false },
   preview: { port: 4173 },
   build: {
@@ -119,4 +133,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
