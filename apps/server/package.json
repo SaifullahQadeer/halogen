@@ -13,6 +13,7 @@
     "test:reconnect": "tsx scripts/reconnect-test.ts",
     "test:lan": "tsx scripts/lan-test.ts",
     "test:lobby": "tsx scripts/lobby-test.ts",
+    "test:join": "tsx scripts/join-test.ts",
     "lan:check": "tsx scripts/lan-live.ts"
   },
   "dependencies": {

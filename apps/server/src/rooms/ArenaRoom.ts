@@ -128,6 +128,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.onMessage(Msg.Team, (client: Client, msg: unknown) => this.switchTeam(client, msg));
     this.onMessage(Msg.Start, (client: Client) => this.startFromLobby(client));
     this.onMessage(Msg.LobbySettings, (client: Client, msg: unknown) => this.changeLobbySettings(client, msg));
+    this.onMessage(Msg.Deploy, (client: Client, msg: unknown) => this.deployPending(client, msg));
     this.onMessage(Msg.Pong, (client: Client, sent: unknown) => {
       const seat = this.seats.get(client.sessionId);
       if (seat && typeof sent === "number") {
@@ -149,14 +150,19 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   }
 
   override onJoin(client: Client, options: Partial<JoinOptions> = {}) {
-    // Make room for the human by retiring a bot if the arena is full.
-    if (this.world.players.size >= MAX_PLAYERS) {
+    // Joined from a room card / arena code while a match is running (or on its results
+    // screen): land on the team-pick screen (pending) and enter with Msg.Deploy.
+    // Quick play (no pickTeam) and the pre-match lobby drop straight in as before.
+    const pending = options.pickTeam === true && (this.world.phase === "live" || this.world.phase === "ended");
+    // Make room for the human by retiring a bot if the arena is full (pending players
+    // take no slot until they deploy).
+    if (!pending && this.world.activeCount() >= MAX_PLAYERS) {
       const botId = this.bots.ids()[0];
       if (botId) this.bots.removeBot(botId);
     }
     const name = this.uniqueName(typeof options.name === "string" ? options.name.replace(NAME_RE, "").trim().slice(0, 16) : "");
     const loadout = options.loadout && isValidLoadout(options.loadout) ? options.loadout : DEFAULT_LOADOUT;
-    this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor() });
+    this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor(), pending });
     const last = emptyInput(0);
     this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0 });
     if (!this.hostId) this.hostId = client.sessionId;
@@ -214,11 +220,51 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     return PLAYER_COLORS[this.colorIdx++ % PLAYER_COLORS.length];
   }
 
-  /** humans + bots = min(humans + target bots, arena capacity); none while the lobby waits. */
-  private balanceBots(lobbyStart = false) {
-    const want = this.world.phase === "waiting" && !lobbyStart ? 0 : Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.seats.size));
+  /** Humans in the match (pending players, still picking a team, don't count). */
+  private activeHumans() {
+    let n = 0;
+    for (const id of this.seats.keys()) if (this.world.players.get(id)?.pending !== true) n++;
+    return n;
+  }
+
+  /**
+   * humans + bots = min(humans + target bots, arena capacity); none while the lobby waits.
+   * `preferTeam`: when bots must leave, retire one from that team first (a human
+   * who just deployed there takes the bot's place, so the teams stay balanced).
+   */
+  private balanceBots(lobbyStart = false, preferTeam = -1) {
+    const want = this.world.phase === "waiting" && !lobbyStart ? 0 : Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.activeHumans()));
     while (this.bots.count < want) this.bots.addBot(this.nextColor());
-    while (this.bots.count > want) this.bots.removeBot(this.bots.ids()[0]);
+    while (this.bots.count > want) {
+      const ids = this.bots.ids();
+      let pick = ids[0];
+      if (preferTeam >= 0) {
+        for (const id of ids) {
+          const b = this.world.players.get(id);
+          if (b && this.world.teamOf(b) === preferTeam) {
+            pick = id;
+            break;
+          }
+        }
+      }
+      this.bots.removeBot(pick);
+    }
+  }
+
+  /**
+   * Msg.Deploy { team?: 0 | 1 }: a pending player (joined a live match with
+   * pickTeam) enters it. Only from a pending seat; anything else is ignored, so
+   * repeats and spam are harmless (the first one un-pends the player).
+   */
+  private deployPending(client: Client, msg: unknown) {
+    const id = client.sessionId;
+    const p = this.world.players.get(id);
+    if (!p || !p.pending || !this.seats.has(id)) return;
+    const raw = msg && typeof msg === "object" ? (msg as { team?: unknown }).team : undefined;
+    const team = raw === 0 || raw === 1 ? raw : undefined;
+    if (!this.world.deploy(id, team)) return;
+    this.balanceBots(false, this.world.teamOf(p));
+    this.publishMeta();
   }
 
   private metaReady = false;
@@ -404,7 +450,9 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       if (this.intermission <= 0) {
         this.intermission = 0;
         if (this.lobbyRoom) {
-          // Same teams, scores stay visible until the host starts again; bots leave.
+          // Same teams, scores stay visible until the host starts again; bots leave first,
+          // so pending joiners are dealt onto the smaller team among the humans.
+          for (const id of this.bots.ids()) this.bots.removeBot(id);
           this.world.enterWaiting();
           this.balanceBots();
         } else this.world.restartMatch();
@@ -485,7 +533,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
         (p.sprinting ? NET_FLAG.sprinting : 0) |
         (p.protectedFor > 0 ? NET_FLAG.protected : 0) |
         (p.reloadTimer >= 0 ? NET_FLAG.reloading : 0) |
-        (p.ads > 0.5 ? NET_FLAG.ads : 0);
+        (p.ads > 0.5 ? NET_FLAG.ads : 0) |
+        (p.pending ? NET_FLAG.pending : 0);
       n.health = Math.max(0, Math.min(255, Math.ceil(p.health)));
       n.weapon = WEAPON_INDEX.indexOf(p.weapons[p.slot].id);
       n.kills = p.kills;

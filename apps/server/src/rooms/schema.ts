@@ -21,7 +21,10 @@ export const NetPlayer = schema(
     pitch: t.int16(),
     /** 0..255 → crouch amount 0..1 */
     crouch: t.uint8(),
-    /** bit0 alive · bit1 grounded · bit2 sliding · bit3 sprinting · bit4 protected */
+    /**
+     * NET_FLAG bits: alive · grounded · sliding · sprinting · protected · reloading · ads ·
+     * pending (bit7: joined a live match, picking a team — PlayerSnapshot.pending).
+     */
     flags: t.uint8(),
     health: t.uint8(),
     weapon: t.uint8(),

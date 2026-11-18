@@ -34,6 +34,11 @@ export interface Session {
   netStats?(): NetStats;
   /** Pre-match lobby (online lobby rooms): switch to team 0 (red) or 1 (blue). */
   setTeam?(team: 0 | 1): void;
+  /**
+   * Joined a live match with pickTeam (local PlayerSnapshot.pending): enter it on
+   * team 0 (red, Team B) or 1 (blue, Team A); omitted → the smaller team. FFA ignores the team.
+   */
+  deploy?(team?: 0 | 1): void;
   /** Pre-match lobby host: start the match. */
   startMatch?(): void;
   /** Pre-match lobby host: change settings while waiting (partial). */

@@ -1,4 +1,4 @@
-import { LAG_HISTORY_SECONDS, MAX_REWIND_TICKS, PLAYER, TICK_DT, TICK_RATE, TEAM_COLORS, teamIndex } from "../constants";
+import { LAG_HISTORY_SECONDS, MAX_REWIND_TICKS, PENDING_COLOR, PLAYER, TICK_DT, TICK_RATE, TEAM_COLORS, teamIndex } from "../constants";
 import { getMap } from "../maps";
 import type { MapDef } from "../maps/types";
 import { distance, Rng, vec3, type Vec3 } from "../math";
@@ -40,7 +40,16 @@ export interface AddPlayerOptions {
   isBot: boolean;
   loadout: Loadout;
   color: number;
+  /**
+   * Join without spawning (a live match joined from a room card / arena code):
+   * the player waits on the team-pick screen until deploy(). Team modes show
+   * them in PENDING_COLOR; free-for-all keeps `color`.
+   */
+  pending?: boolean;
 }
+
+/** Where pending players are parked: far below every map, out of sight and out of the way. */
+const PARK_Y = -100;
 
 const SCORE_KILL = 100;
 const SCORE_HEADSHOT_BONUS = 25;
@@ -92,19 +101,78 @@ export class GameWorld {
     const loadout = isValidLoadout(o.loadout) ? o.loadout : { primary: "vanta" as const, secondary: "sting" as const };
     const collider = this.physics.createPlayerCollider();
     // Team modes: join the smaller team unless the caller already chose a team colour.
+    // Pending players belong to no team until they deploy.
     let color = o.color;
-    if (this.settings.mode === "tdm" && teamIndex(color) < 0) {
-      const n = [0, 0];
-      for (const q of this.players.values()) {
-        const t = teamIndex(q.color);
-        if (t >= 0) n[t]++;
-      }
-      color = TEAM_COLORS[n[0] <= n[1] ? 0 : 1];
+    if (this.settings.mode === "tdm") {
+      if (o.pending) color = PENDING_COLOR;
+      else if (teamIndex(color) < 0) color = TEAM_COLORS[this.smallerTeam()];
     }
     const p = new SimPlayer(o.id, o.name, color, o.isBot, loadout, collider, this.seedCounter++ * 7919);
     this.players.set(p.id, p);
-    this.spawn(p);
+    if (o.pending) this.park(p);
+    else this.spawn(p);
     return p;
+  }
+
+  /**
+   * Team (0 red, 1 blue) with fewer players in the match; ties go to red.
+   * Pending players and `except` are not counted.
+   */
+  smallerTeam(except?: SimPlayer): 0 | 1 {
+    let red = 0;
+    let blue = 0;
+    for (const q of this.players.values()) {
+      if (q === except || q.pending) continue;
+      const t = teamIndex(q.color);
+      if (t === 0) red++;
+      else if (t === 1) blue++;
+    }
+    return red <= blue ? 0 : 1;
+  }
+
+  /** Players in the match (everyone but pending players). */
+  activeCount(): number {
+    let n = 0;
+    for (const p of this.players.values()) if (!p.pending) n++;
+    return n;
+  }
+
+  /**
+   * A pending player enters the match: team modes put them on `team` (anything
+   * but 0 | 1 → the smaller team), free-for-all keeps their identity colour.
+   * They spawn on their own side with the usual spawn protection and a spawn
+   * event. Returns false (and does nothing) unless the player is pending.
+   */
+  deploy(id: string, team?: number): boolean {
+    const p = this.players.get(id);
+    if (!p || !p.pending) return false;
+    if (this.settings.mode === "tdm") p.color = TEAM_COLORS[team === 0 || team === 1 ? team : this.smallerTeam(p)];
+    p.pending = false;
+    this.spawn(p, true);
+    return true;
+  }
+
+  /** Take a player out of the match (pending): not alive, no respawn, parked below the map. */
+  private park(p: SimPlayer) {
+    p.pending = true;
+    p.alive = false;
+    p.respawnTimer = 0;
+    p.health = PLAYER.maxHealth;
+    p.protectedFor = 0;
+    p.pos.x = 0;
+    p.pos.y = PARK_Y;
+    p.pos.z = 0;
+    p.vel.x = p.vel.y = p.vel.z = 0;
+    p.crouch = 0;
+    p.sliding = false;
+    p.sprinting = false;
+    p.grounded = false;
+    p.ads = 0;
+    p.reloadTimer = -1;
+    p.fireBuffer = 0;
+    p.burstLeft = 0;
+    p.damageLog.clear();
+    syncCollider(p);
   }
 
   /** Team index (0 red, 1 blue) in team modes, -1 otherwise. */
@@ -162,6 +230,8 @@ export class GameWorld {
           p.lastInputSeq = last.seq;
           p.prevButtons = last.buttons;
         }
+        // Pending (picking a team): commands are acknowledged, nothing else happens.
+        if (p.pending) continue;
         p.respawnTimer -= dt;
         // Live matches and the pre-match lobby respawn; the results screen holds the dead.
         if (p.respawnTimer <= 0 && this.phase !== "ended") this.spawn(p);
@@ -233,7 +303,10 @@ export class GameWorld {
     return emit ? out : [];
   }
 
-  /** Begin a fresh match in place (online intermission → next round). */
+  /**
+   * Begin a fresh match in place (online intermission → next round). Pending
+   * players stay pending (still on the team-pick screen) with their stats reset.
+   */
   restartMatch() {
     this.phase = "live";
     this.winnerId = null;
@@ -243,7 +316,7 @@ export class GameWorld {
       p.kills = p.deaths = p.assists = p.score = p.streak = 0;
       p.shotsFired = p.shotsHit = p.headshots = 0;
     }
-    for (const p of this.players.values()) this.spawn(p, true);
+    for (const p of this.players.values()) if (!p.pending) this.spawn(p, true);
     this.emit({ type: "match", phase: "live", winnerId: null });
   }
 
@@ -259,11 +332,18 @@ export class GameWorld {
    * Pre-match lobby (phase "waiting"): nobody can fire or take damage and the
    * clock is frozen at the full time limit. Everyone respawns on their team's
    * side. Scores and stats of the last match stay visible until startMatch().
+   * Pending players join the lobby like any member: team modes deal them onto
+   * the smaller team one by one (they can switch with setTeam as usual).
    */
   enterWaiting() {
     this.phase = "waiting";
     this.winnerId = null;
     this.timeLeft = this.settings.timeLimit;
+    for (const p of this.players.values()) {
+      if (!p.pending) continue;
+      if (this.settings.mode === "tdm") p.color = TEAM_COLORS[this.smallerTeam(p)];
+      p.pending = false;
+    }
     for (const p of this.players.values()) this.spawn(p, true);
     this.emit({ type: "match", phase: "waiting", winnerId: null });
   }
@@ -274,7 +354,7 @@ export class GameWorld {
    */
   setTeam(id: string, team: number): boolean {
     const p = this.players.get(id);
-    if (!p || this.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return false;
+    if (!p || p.pending || this.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return false;
     if (teamIndex(p.color) === team) return false;
     p.color = TEAM_COLORS[team];
     if (this.phase === "waiting") this.spawn(p, true);
@@ -284,7 +364,8 @@ export class GameWorld {
   /**
    * Switch between "tdm" and "ffa" (lobby). Team mode deals everyone onto
    * alternating teams in roster order (red first); free-for-all hands out
-   * `ffaColors` in roster order.
+   * `ffaColors` in roster order. Pending players (none while waiting) stay
+   * pending: neutral in team mode, an identity colour in free-for-all.
    */
   setMode(mode: MatchMode, ffaColors: readonly number[]) {
     if (mode === this.settings.mode) return;
@@ -292,7 +373,9 @@ export class GameWorld {
     let i = 0;
     const n = [0, 0];
     for (const p of this.players.values()) {
-      if (mode === "tdm") {
+      if (p.pending && mode === "tdm") {
+        p.color = PENDING_COLOR;
+      } else if (mode === "tdm") {
         const t = n[0] <= n[1] ? 0 : 1;
         p.color = TEAM_COLORS[t];
         n[t]++;
@@ -300,7 +383,7 @@ export class GameWorld {
         p.color = ffaColors.length ? ffaColors[i++ % ffaColors.length] : p.color;
       }
     }
-    if (this.phase === "waiting") for (const p of this.players.values()) this.spawn(p, true);
+    if (this.phase === "waiting") for (const p of this.players.values()) if (!p.pending) this.spawn(p, true);
   }
 
   /** Kill/time limits (lobby). Outside a live match the clock shows the new limit. */
@@ -677,7 +760,7 @@ export class GameWorld {
     // Team modes: the top scorer of the leading team.
     const lead = this.settings.mode === "tdm" ? (this.teamKills[0] >= this.teamKills[1] ? 0 : 1) : -1;
     for (const p of this.players.values()) {
-      if (lead >= 0 && this.teamOf(p) !== lead) continue;
+      if (p.pending || (lead >= 0 && this.teamOf(p) !== lead)) continue;
       if (!best || p.kills > best.kills || (p.kills === best.kills && p.score > best.score)) best = p;
     }
     return best;
@@ -707,6 +790,7 @@ export class GameWorld {
       sliding: p.sliding,
       sprinting: p.sprinting,
       alive: p.alive,
+      pending: p.pending,
       health: p.health,
       respawnIn: p.alive ? 0 : Math.max(0, p.respawnTimer),
       protectedFor: p.protectedFor,

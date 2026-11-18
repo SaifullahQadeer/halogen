@@ -92,6 +92,12 @@ export interface PlayerSnapshot {
   sliding: boolean;
   sprinting: boolean;
   alive: boolean;
+  /**
+   * In the room but not yet in the match (joined a live match with pickTeam):
+   * not spawned, not targetable, no death screen; sees the teams and scores and
+   * enters with Msg.Deploy. Pending players are listed but not counted for team balance.
+   */
+  pending?: boolean;
   health: number;
   /** Seconds until respawn (0 when alive). */
   respawnIn: number;
@@ -204,6 +210,12 @@ export const Msg = {
   Start: "st",
   /** C→S Partial<LobbySettings> — host changes settings while phase is "waiting" */
   LobbySettings: "ls",
+  /**
+   * C→S { team?: 0 | 1 } — a pending player (PlayerSnapshot.pending) enters the
+   * live match: team modes take `team` (missing/invalid → the smaller team), FFA
+   * ignores it. The player spawns on their side with the usual spawn protection.
+   */
+  Deploy: "dp",
 } as const;
 
 /** Client → server input batch (last N commands, redundancy against drops). */
@@ -220,6 +232,12 @@ export interface EventBatch {
 export interface JoinOptions {
   name: string;
   loadout: Loadout;
+  /**
+   * Joined from a room card or arena code: if the match is already live, land
+   * on the team-pick screen (PlayerSnapshot.pending) instead of spawning, and
+   * enter with Msg.Deploy. Quick play leaves it off and drops straight in.
+   */
+  pickTeam?: boolean;
 }
 
 /** Options for creating an online room (validated server-side). */

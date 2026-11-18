@@ -77,7 +77,7 @@ export class Nameplates {
   update(dt: number, camera: THREE.PerspectiveCamera, snap: WorldSnapshot, me: PlayerSnapshot, width: number, height: number, scoped: number) {
     this.frame++;
     const myTeam = snap.mode === "ffa" ? -1 : teamIndex(me.color);
-    const globalHide = myTeam < 0 || snap.phase === "ended" || scoped > 0.05;
+    const globalHide = myTeam < 0 || me.pending === true || snap.phase === "ended" || scoped > 0.05;
     const cx = width * 0.5;
     const cy = height * 0.5;
     _eye.x = camera.position.x;
@@ -88,7 +88,7 @@ export class Nameplates {
 
     for (const p of snap.players) {
       if (p.id === me.id) continue;
-      const mate = !globalHide && p.alive && teamIndex(p.color) === myTeam;
+      const mate = !globalHide && p.alive && !p.pending && teamIndex(p.color) === myTeam;
       let pl = this.plates.get(p.id);
       if (!mate && !pl) continue;
       if (!pl) pl = this.create(p);

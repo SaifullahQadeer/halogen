@@ -97,5 +97,10 @@ export const NET = {
 export const TEAM_COLORS = [0xe5484d, 0x3b82f6] as const;
 /** Display names by team index (TEAM_COLORS): 0 = red = Team B, 1 = blue = Team A (as in the match lobby). */
 export const TEAM_NAMES = ["Team B", "Team A"] as const;
+/**
+ * Colour of a player who joined a live team match and has not picked a team yet
+ * (PlayerSnapshot.pending): neutral grey, not a team colour, so they count for neither side.
+ */
+export const PENDING_COLOR = 0x8a919c;
 /** 0 = red, 1 = blue, -1 = not a team colour. */
 export const teamIndex = (color: number): number => (color === TEAM_COLORS[0] ? 0 : color === TEAM_COLORS[1] ? 1 : -1);

@@ -748,12 +748,34 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 /* Walking around in the lobby: a small strip instead of the overlay. */
 .lobby-banner { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-radius: 999px; background: rgba(8, 10, 13, 0.72); border: 1px solid rgba(255, 200, 61, 0.4); color: var(--text-2); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; pointer-events: none; }
 .lobby-banner b { color: var(--warn); font-family: var(--font-display); font-weight: 600; letter-spacing: 0.14em; }
+/* Team pick: joined a live match, choose a side before spawning (shares the lobby's ml-* look). */
+.dialog.team-pick { width: min(100%, 860px); }
+.team-pick .panel-body { display: flex; flex-direction: column; gap: var(--s-4); }
+.tp-status { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: rgba(255, 255, 255, 0.02); }
+.tp-clock { display: flex; align-items: baseline; gap: 10px; }
+.tp-clock b { font-family: var(--font-display); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+.tp-clock span, .tp-scoreline span { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.tp-scoreline { display: flex; align-items: baseline; gap: 8px; }
+.tp-scoreline b { font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.tp-team .ml-team-head { align-items: center; }
+.tp-score { margin-left: auto; font-family: var(--font-display); font-size: 30px; font-weight: 600; line-height: 1; color: var(--c); font-variant-numeric: tabular-nums; }
+.tp-meta { margin-top: -6px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.tp-suggest { padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.ml-team.suggested { border-color: color-mix(in srgb, var(--c) 45%, transparent); border-top-color: var(--c); }
+.tp-bot { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 9px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-2); }
+.tp-kd { margin-left: auto; flex: none; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tp-join { height: 48px; font-size: 16px; letter-spacing: 0.12em; }
+.tp-team .btn.primary.tp-join { background: var(--c); border-color: var(--c); color: #fff; }
+.tp-hint { margin: 0; }
+/* While picking a team the HUD keeps only the kill feed and notices. */
+.hud.pending .hud-top, .hud.pending .hud-health, .hud.pending .hud-ammo, .hud.pending .crosshair, .hud.pending .hitmarker, .hud.pending .target-name, .hud.pending .dmg-ring, .hud.pending .scope, .hud.pending .vignette, .hud.pending .hud-hint { display: none; }
 @media (max-width: 900px) {
   .ml-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
   .ml-teams { grid-template-columns: 1fr; }
   .ml-foot { flex-wrap: wrap; }
+  .tp-status { justify-content: center; }
 }
 
 /* Online panel: lobby rooms, host line, team-grouped member chips. */

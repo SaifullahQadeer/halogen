@@ -170,18 +170,35 @@ export class NetworkSession implements Session {
       room.onMessage(Msg.Self, (a: number[]) => (early.self = a)),
       room.onMessage(Msg.Ping, (t: number) => room.send(Msg.Pong, t)),
     ];
+    // Also wait until the state lists us: the server mirrors a new player into the schema at
+    // the next patch, so the join's full state never has the local player yet. Without it the
+    // first snapshots know neither our team nor PlayerSnapshot.pending (a pickTeam joiner of a
+    // live match would flash "Click to deploy" before the team pick). Costs ≤ one patch.
+    const listsMe = (s: ArenaStateView) => {
+      let found = false;
+      s.players?.forEach((_p, id) => {
+        if (id === room.sessionId) found = true;
+      });
+      return found;
+    };
     const state = await new Promise<ArenaStateView>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Timed out waiting for match state")), 8000);
       const s = room.state as unknown as ArenaStateView | undefined;
-      if (s && s.mapId) {
-        clearTimeout(timer);
+      if (s && s.mapId && listsMe(s)) {
         resolve(s);
         return;
       }
-      room.onStateChange.once((st: unknown) => {
+      const onState = (st: unknown) => {
+        const v = st as ArenaStateView;
+        if (!v || !v.mapId || !listsMe(v)) return;
         clearTimeout(timer);
-        resolve(st as ArenaStateView);
-      });
+        room.onStateChange.remove(onState);
+        resolve(v);
+      };
+      const timer = setTimeout(() => {
+        room.onStateChange.remove(onState);
+        reject(new Error("Timed out waiting for match state"));
+      }, 8000);
+      room.onStateChange(onState);
     });
     for (const u of unbind) if (typeof u === "function") u();
     return new NetworkSession(room, state, loadout, early);
@@ -558,6 +575,9 @@ export class NetworkSession implements Session {
     local.assists = mine?.assists ?? 0;
     local.score = mine?.score ?? 0;
     local.ping = mine?.ping ?? 0;
+    // Picking a team (joined a live match with pickTeam): the prediction world never
+    // spawns us (the server's Self state says not alive), so nothing is predicted.
+    local.pending = mine ? (mine.flags & NET_FLAG.pending) !== 0 : false;
     players.push(local);
     for (const [id, r] of remotes) {
       if (id === this.localId) continue;
@@ -576,6 +596,7 @@ export class NetworkSession implements Session {
         sliding: (r.flags & NET_FLAG.sliding) !== 0,
         sprinting: (r.flags & NET_FLAG.sprinting) !== 0,
         alive: (r.flags & NET_FLAG.alive) !== 0,
+        pending: (latest.flags & NET_FLAG.pending) !== 0,
         health: r.health,
         respawnIn: 0,
         protectedFor: r.flags & NET_FLAG.protected ? 1 : 0,
@@ -649,6 +670,14 @@ export class NetworkSession implements Session {
   /** Lobby: switch to team 0 (red) or 1 (blue). The server ignores it outside a team-mode lobby. */
   setTeam(team: 0 | 1) {
     if (!this.closed) this.room.send(Msg.Team, { team });
+  }
+
+  /**
+   * Pending (joined a live match with pickTeam): enter on team 0 (red) or 1 (blue);
+   * omitted → the smaller team. Ignored by the server unless this seat is pending.
+   */
+  deploy(team?: 0 | 1) {
+    if (!this.closed) this.room.send(Msg.Deploy, team === 0 || team === 1 ? { team } : {});
   }
 
   /** Lobby host: start the match (ignored for anyone else). */

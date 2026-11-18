@@ -53,13 +53,15 @@ const TEAM_ORDER = [1, 0] as const;
  * ranked table) so everyone sees at a glance who is on which side. FFA: one table.
  */
 export const scoreTables = (snap: WorldSnapshot, localId: string) => {
-  if (snap.mode !== "tdm") return scoreTable(snap.players, localId);
+  // Players still on the team-pick screen (pending) aren't in the match yet.
+  const inMatch = snap.players.filter((p) => !p.pending);
+  if (snap.mode !== "tdm") return scoreTable(inMatch, localId);
   const myTeam = teamIndex(snap.players.find((p) => p.id === localId)?.color ?? -1);
   return h(
     "div",
     { class: "sb-teams" },
     TEAM_ORDER.map((t) => {
-      const players = snap.players.filter((p) => teamIndex(p.color) === t);
+      const players = inMatch.filter((p) => teamIndex(p.color) === t);
       return h(
         "section",
         { class: `sb-team${t === myTeam ? " mine" : ""}`, style: `--team:${hex(TEAM_COLORS[t])}` },

@@ -264,8 +264,15 @@ export class OnlineService {
     return room;
   }
 
+  /**
+   * Join a listed arena / arena code. `join.pickTeam` (room cards, codes): when
+   * its match is already running, the server keeps us pending on the team-pick
+   * screen until Msg.Deploy instead of spawning us straight in.
+   */
   async joinById(roomId: string, join: JoinOptions): Promise<Room> {
-    const room = await withTimeout(this.requireClient().joinById(roomId.trim(), { ...join }), 8000, "Joining timed out");
+    const opts: JoinOptions = { name: join.name, loadout: join.loadout };
+    if (join.pickTeam) opts.pickTeam = true;
+    const room = await withTimeout(this.requireClient().joinById(roomId.trim(), opts), 8000, "Joining timed out");
     void this.leaveLobby();
     return room;
   }

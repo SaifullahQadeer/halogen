@@ -8,6 +8,7 @@ import {
   KILN,
   DEPOT,
   MOVE,
+  PENDING_COLOR,
   PLAYER,
   HITBOX,
   PLAYER_COLORS,
@@ -533,6 +534,137 @@ describe("pre-match lobby (phase waiting)", () => {
 
   it("offline worlds still start live", () => {
     expect(newWorld().phase).toBe("live");
+  });
+});
+
+describe("pending players (joined a live match, picking a team)", () => {
+  const tdmWorld = () => new GameWorld({ ...DEFAULT_MATCH, mode: "tdm", timeLimit: 0, killLimit: 99 }, 13);
+  const addPending = (w: GameWorld, id: string) =>
+    w.addPlayer({ id, name: id, isBot: false, loadout: { primary: "vanta", secondary: "sting" }, color: PLAYER_COLORS[2], pending: true });
+  /** KILN: red holds the west half (x < -2), blue the east (x > 2). */
+  const onHomeSide = (w: GameWorld, p: SimPlayer) => (w.teamOf(p) === 0 ? p.pos.x < -2 : p.pos.x > 2);
+
+  it("are listed but never spawn, respawn or count for a team", () => {
+    const w = tdmWorld();
+    const a = addHuman(w, "a");
+    const b = addHuman(w, "b");
+    const p = addPending(w, "p");
+    expect([w.teamOf(a), w.teamOf(b)]).toEqual([0, 1]);
+    expect(p.pending && !p.alive).toBe(true);
+    expect(p.color).toBe(PENDING_COLOR);
+    expect(w.teamOf(p)).toBe(-1);
+    expect(w.activeCount()).toBe(2);
+    // A pending player is not counted when the next joiner picks the smaller team.
+    const c = addHuman(w, "c");
+    expect(w.teamOf(c)).toBe(0);
+    const ev = run(w, Math.ceil(PLAYER.respawnTime * TICK_RATE) * 2, (i) => ({ p: { seq: i + 1, buttons: Btn.Fire, moveZ: -1 } }));
+    expect(ev.some((e) => (e.type === "spawn" && e.player === "p") || (e.type === "shot" && e.shooter === "p"))).toBe(false);
+    expect(p.alive).toBe(false);
+    expect(p.lastInputSeq).toBeGreaterThan(0); // commands are still acknowledged
+    const snap = w.snapshot().players.find((s) => s.id === "p")!;
+    expect(snap.pending).toBe(true);
+    expect(snap.name).toBe("p");
+    expect(snap.alive).toBe(false);
+    expect(snap.respawnIn).toBe(0);
+    expect(w.snapshot().players.find((s) => s.id === "a")!.pending).toBe(false);
+  });
+
+  it("can't be hit or damaged and never lead the match", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 99 }, 13);
+    const a = addHuman(w, "a");
+    const p = addPending(w, "p");
+    expect(p.color).toBe(PLAYER_COLORS[2]); // free-for-all keeps the identity colour
+    place(a, -20, 0.05, 24, 0);
+    run(w, 10, () => ({}));
+    // Even standing right in the line of fire (it is parked below the map otherwise).
+    p.pos = { x: -20, y: 0.05, z: 14 };
+    a.protectedFor = 0;
+    a.drawTimer = 0;
+    const pitch = Math.atan2(1.0 - PLAYER.standEye, 10);
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire, pitch, yaw: 0 } }));
+    expect(ev.some((e) => e.type === "shot")).toBe(true);
+    expect(ev.some((e) => e.type === "damage")).toBe(false);
+    w.applyDamage(a, p, 500, false);
+    expect(p.health).toBe(PLAYER.maxHealth);
+    expect(p.deaths).toBe(0);
+    p.kills = 50; // even with a (stale) score, a pending player is never the winner
+    expect(w.leader()?.id).toBe("a");
+  });
+
+  it("deploy spawns on the chosen side with spawn protection", () => {
+    const w = tdmWorld();
+    addHuman(w, "a");
+    addHuman(w, "b");
+    const p = addPending(w, "p");
+    run(w, 5, () => ({}));
+    const ev: GameEvent[] = [];
+    expect(w.deploy("p", 1)).toBe(true);
+    ev.push(...run(w, 1, () => ({})));
+    expect(ev.some((e) => e.type === "spawn" && e.player === "p")).toBe(true);
+    expect(p.pending).toBe(false);
+    expect(p.alive).toBe(true);
+    expect(p.color).toBe(TEAM_COLORS[1]);
+    expect(onHomeSide(w, p)).toBe(true);
+    expect(p.protectedFor).toBeGreaterThan(PLAYER.spawnProtection - 0.1);
+    expect(w.activeCount()).toBe(3);
+    expect(w.deploy("p", 0)).toBe(false); // only once
+    expect(w.deploy("nobody", 0)).toBe(false);
+    expect(p.color).toBe(TEAM_COLORS[1]);
+    // Now a regular player: damage works after the protection runs out.
+    p.protectedFor = 0;
+    w.applyDamage(w.players.get("a")!, p, 500, false);
+    expect(p.alive).toBe(false);
+    expect(w.teamKills).toEqual([1, 0]);
+  });
+
+  it("an invalid or missing team goes to the smaller team", () => {
+    const w = tdmWorld();
+    ["a", "b", "c"].forEach((id) => addHuman(w, id)); // red, blue, red
+    const q = addPending(w, "q");
+    const r = addPending(w, "r");
+    expect(w.deploy("q", 7)).toBe(true);
+    expect(w.teamOf(q)).toBe(1); // blue had fewer
+    expect(onHomeSide(w, q)).toBe(true);
+    expect(w.deploy("r")).toBe(true);
+    expect(w.teamOf(r)).toBe(0); // 2 v 2 → red (ties go red)
+    const f = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 99 }, 13);
+    const x = addPending(f, "x");
+    expect(f.deploy("x", 1)).toBe(true);
+    expect(x.color).toBe(PLAYER_COLORS[2]);
+    expect(x.alive).toBe(true);
+  });
+
+  it("stay pending through a restart; the pre-match lobby takes them onto a team", () => {
+    const w = tdmWorld();
+    const a = addHuman(w, "a");
+    const p = addPending(w, "p");
+    const q = addPending(w, "q");
+    w.restartMatch();
+    expect(p.pending && !p.alive && a.alive).toBe(true);
+    expect(w.setTeam("p", 1)).toBe(false);
+    w.enterWaiting();
+    expect(p.pending || q.pending).toBe(false);
+    expect(p.alive && q.alive).toBe(true);
+    // a red → p blue → q red (dealt one by one onto the smaller team).
+    expect([w.teamOf(a), w.teamOf(p), w.teamOf(q)]).toEqual([0, 1, 0]);
+    expect([a, p, q].every((s) => onHomeSide(w, s))).toBe(true);
+  });
+
+  it("bots ignore pending players and are dealt onto teams without them", () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "tdm", timeLimit: 0, killLimit: 999, botDifficulty: "hard" }, 21);
+    const bots = new BotManager(w, "hard", 3);
+    addPending(w, "p");
+    addPending(w, "q");
+    for (let i = 0; i < 4; i++) bots.addBot(PLAYER_COLORS[i]);
+    const n = [0, 0];
+    for (const b of w.players.values()) if (b.isBot) n[w.teamOf(b)]++;
+    expect(n).toEqual([2, 2]);
+    for (let i = 0; i < 600; i++) {
+      const inputs = new Map(bots.think());
+      bots.observe(w.step(inputs));
+    }
+    const p = w.players.get("p")!;
+    expect(p.pending && !p.alive && p.health === PLAYER.maxHealth).toBe(true);
   });
 });
 

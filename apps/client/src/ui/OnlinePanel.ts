@@ -90,8 +90,14 @@ export class OnlinePanel {
     return normalizeServerUrl(this.settings.data.serverUrl) || defaultServerUrl();
   }
 
-  private joinOptions(): JoinOptions {
-    return { name: this.settings.data.playerName, loadout: this.settings.data.loadout };
+  /**
+   * `pickTeam`: joined from a room card or arena code; if that match is already
+   * running, land on its team-pick screen instead of spawning (Quick play leaves it off).
+   */
+  private joinOptions(pickTeam = false): JoinOptions {
+    const o: JoinOptions = { name: this.settings.data.playerName, loadout: this.settings.data.loadout };
+    if (pickTeam) o.pickTeam = true;
+    return o;
   }
 
   private async run(label: string, fn: () => Promise<Room>) {
@@ -278,7 +284,7 @@ export class OnlinePanel {
     const code = h("input", { class: "text-input", attrs: { type: "text", placeholder: "Arena code", spellcheck: "false", "aria-label": "Arena code", maxlength: 24 } });
     const joinCode = () => {
       const id = code.value.trim();
-      if (id) void this.run("code", () => this.online.joinById(id, this.joinOptions()));
+      if (id) void this.run("code", () => this.online.joinById(id, this.joinOptions(true)));
     };
     code.addEventListener("keydown", (e) => {
       if (e.key === "Enter") joinCode();
@@ -324,6 +330,8 @@ export class OnlinePanel {
     const key = `room:${r.roomId}`;
     const members = m?.members ?? [];
     const waiting = m?.phase === "waiting";
+    // A running team match lands on its team-pick screen (pickTeam): say so on the button.
+    const joinLabel = waiting ? "Join lobby" : m && m.mode !== "ffa" ? "Pick team" : "Join";
     const status = waiting
       ? h("span", { class: "tag lobby" }, "Lobby · waiting for host")
       : m?.phase === "ended"
@@ -346,8 +354,8 @@ export class OnlinePanel {
       h("div", { class: "room-count" }, h("b", null, `${r.clients}/${r.maxClients}`), h("span", null, m && m.bots > 0 ? `+${m.bots} bots` : "players")),
       h(
         "button",
-        { class: `btn small${waiting && !full ? " primary" : ""}`, attrs: { type: "button", disabled: full || !!this.busy }, onclick: () => void this.run(key, () => this.online.joinById(r.roomId, this.joinOptions())) },
-        full ? "Full" : this.busy === key ? "Joining…" : waiting ? "Join lobby" : "Join",
+        { class: `btn small${waiting && !full ? " primary" : ""}`, attrs: { type: "button", disabled: full || !!this.busy }, onclick: () => void this.run(key, () => this.online.joinById(r.roomId, this.joinOptions(true))) },
+        full ? "Full" : this.busy === key ? "Joining…" : joinLabel,
       ),
     );
   }

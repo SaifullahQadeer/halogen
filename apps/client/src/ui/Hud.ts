@@ -163,7 +163,7 @@ export class Hud {
     } else {
       setText(this.myKills, String(me.kills));
       let leader: PlayerSnapshot | null = null;
-      for (const p of snap.players) if (p.id !== me.id && (!leader || p.kills > leader.kills)) leader = p;
+      for (const p of snap.players) if (p.id !== me.id && !p.pending && (!leader || p.kills > leader.kills)) leader = p;
       setText(this.leaderKills, String(leader?.kills ?? 0));
       setText(this.leaderLabel, leader ? leader.name.slice(0, 10) : "Leader");
     }
@@ -342,6 +342,11 @@ export class Hud {
       item.style.opacity = "0";
       setTimeout(() => item.remove(), 320);
     }, 1800);
+  }
+
+  /** Not yet in the match (team pick): hide combat elements, keep the kill feed and notices. */
+  setPending(on: boolean) {
+    toggleClass(this.el, "pending", on);
   }
 
   reset() {

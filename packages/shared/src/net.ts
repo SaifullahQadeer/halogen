@@ -219,7 +219,17 @@ export const Q = {
 export const WEAPON_INDEX = WEAPON_IDS;
 
 /** Bit flags packed into NetPlayer.flags. */
-export const NET_FLAG = { alive: 1, grounded: 2, sliding: 4, sprinting: 8, protected: 16, reloading: 32, ads: 64 } as const;
+export const NET_FLAG = {
+  alive: 1,
+  grounded: 2,
+  sliding: 4,
+  sprinting: 8,
+  protected: 16,
+  reloading: 32,
+  ads: 64,
+  /** In the room but not yet in the match (PlayerSnapshot.pending): picking a team. */
+  pending: 128,
+} as const;
 
 /** Limits for player-created rooms (enforced server-side). */
 export const ROOM_LIMITS = {

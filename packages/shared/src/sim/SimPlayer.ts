@@ -30,6 +30,12 @@ export class SimPlayer {
   jumpBuffer = 0;
   // Life
   alive = false;
+  /**
+   * In the world but not in the match yet (joined a live match and is picking a
+   * team): never spawned, not alive, no respawn countdown, not a target, and not
+   * counted for team balance. GameWorld.deploy() brings them in.
+   */
+  pending = false;
   health: number = PLAYER.maxHealth;
   respawnTimer = 0;
   protectedFor = 0;

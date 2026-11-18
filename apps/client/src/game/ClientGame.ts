@@ -2,8 +2,10 @@ import * as THREE from "three";
 import {
   Btn,
   PLAYER,
+  TEAM_NAMES,
   TICK_DT,
   WEAPONS,
+  teamIndex,
   hitTestPose,
   lerp,
   lerpAngle,
@@ -30,6 +32,7 @@ import { Hud } from "../ui/Hud";
 import { MatchLobby } from "../ui/MatchLobby";
 import { clickToPlay, DeathScreen, pauseMenu, resultsScreen } from "../ui/Overlays";
 import { Scoreboard } from "../ui/Scoreboard";
+import { TeamPick } from "../ui/TeamPick";
 
 export interface ClientGameCallbacks {
   onExit: () => void;
@@ -149,6 +152,12 @@ export class ClientGame {
   private phaseSeen: MatchPhase;
   /** "Pre-match lobby" strip while walking around in phase "waiting". */
   private readonly lobbyBanner = h("div", { class: "lobby-banner hidden" }, h("b", null, "Pre-match lobby"), h("span", null, "Esc · teams & start"));
+  /** Team-pick screen for a live match joined from a room card / arena code; built on first use. */
+  private teamPick: TeamPick | null = null;
+  /** The UI is in team-pick mode (local player `pending`, outside the pre-match lobby). */
+  private pendingSeen = false;
+  /** Overview camera clock while picking a team. */
+  private overviewTime = 0;
 
   constructor(
     private readonly gfx: GameRenderer,
@@ -182,7 +191,9 @@ export class ClientGame {
       }),
     );
     this.phaseSeen = this.cur.phase;
+    this.pendingSeen = this.pickingTeam(me);
     if (this.cur.phase === "waiting") this.showLobby();
+    else if (this.pendingSeen) this.enterPending();
     else this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
     session.onConnection = (state, detail) => this.onConnection(state, detail);
   }
@@ -227,7 +238,9 @@ export class ClientGame {
     this.audio.unlock();
     this.audio.startAmbience();
     const ok = await this.input.requestLock();
-    if (!ok) this.showOverlay(clickToPlay("Click to resume", "Mouse capture was refused — click again (browsers block re-capture for about a second after Esc)", () => this.engage()));
+    // Became pending while the request was in flight: the team pick stays up.
+    if (!ok && this.pendingSeen) this.showTeamPick();
+    else if (!ok) this.showOverlay(clickToPlay("Click to resume", "Mouse capture was refused — click again (browsers block re-capture for about a second after Esc)", () => this.engage()));
   }
 
   /** Dev-only: run the match without pointer lock (automated browser tests). */
@@ -259,6 +272,12 @@ export class ClientGame {
 
   private onLockChange(locked: boolean) {
     if (this.resultsShown || this.lost) return;
+    if (locked && this.pendingSeen) {
+      // Not in the match yet (e.g. a "Click to deploy" request resolved after the
+      // pending flag arrived): keep the team pick up; the unlock re-shows it.
+      this.input.exitLock();
+      return;
+    }
     if (locked) {
       this.hideOverlay();
       this.input.enabled = true;
@@ -269,9 +288,11 @@ export class ClientGame {
       this.input.enabled = false;
       this.adsToggled = false;
       this.sprintToggled = false;
-      if (this.ended) return;
-      // Esc in the pre-match lobby brings back the team / start screen instead of the pause menu.
-      if (this.cur.phase === "waiting") this.showLobby();
+      if (this.ended && !this.pendingSeen) return;
+      // Not in the match yet: back to the team pick. Esc in the pre-match lobby brings
+      // back the team / start screen instead of the pause menu.
+      if (this.pendingSeen) this.showTeamPick();
+      else if (this.cur.phase === "waiting") this.showLobby();
       else this.openPause();
     }
   }
@@ -311,12 +332,101 @@ export class ClientGame {
     }
   }
 
-  private openPause(fromLobby = false) {
+  // ── Team pick (joined a live match: not spawned until a side is chosen) ──
+  /** True while the local player waits on the team-pick screen (the pre-match lobby has its own). */
+  private pickingTeam(me: PlayerSnapshot | undefined) {
+    return me?.pending === true && this.cur.phase !== "waiting";
+  }
+
+  private showTeamPick() {
+    this.teamPick ??= new TeamPick(this.session, {
+      onMenu: () => this.openPause(false, true),
+      onLeave: () => this.cb.onExit(),
+    });
+    this.teamPick.reset();
+    this.teamPick.update(this.cur);
+    this.showOverlay(this.teamPick.el);
+  }
+
+  /** Became pending: release the mouse, hide combat UI, fly the overview camera, show the team pick. */
+  private enterPending() {
+    this.death.hide();
+    this.hud.setPending(true);
+    this.gfx.showViewmodel = false;
+    this.adsToggled = this.crouchToggled = this.sprintToggled = false;
+    this.overviewTime = 0;
+    this.audio.cancelReload();
+    if (this.input.locked) this.input.exitLock();
+    this.teamPick?.reset(true);
+    this.showTeamPick();
+  }
+
+  /** Deployed (or the arena went back to its lobby): normal flow from here. */
+  private leavePending() {
+    this.hud.setPending(false);
+    this.gfx.showViewmodel = !this.resultsShown;
+    const pickOpen = !!this.teamPick && this.overlay === this.teamPick.el;
+    if (this.cur.phase === "waiting") {
+      if (pickOpen || !this.overlay) this.showLobby();
+      return;
+    }
+    const me = this.curById.get(this.session.localId);
+    const team = this.cur.mode === "tdm" && me ? teamIndex(me.color) : -1;
+    this.hud.notice(team >= 0 ? `Joined ${TEAM_NAMES[team]}` : "Joined the match", `First to ${this.cur.killLimit}`, true);
+    if (this.cur.phase === "ended") {
+      // Deployed during intermission: wait on the results screen like everyone else
+      // (its countdown runs; the next round's "live" event brings click-to-deploy).
+      this.ended = true;
+      clearTimeout(this.resultsTimer);
+      if (pickOpen || !this.overlay) this.showResults();
+      return;
+    }
+    if (this.input.locked) this.hideOverlay();
+    else if (pickOpen || !this.overlay) this.showOverlay(clickToPlay("Click to deploy", `${team >= 0 ? `${TEAM_NAMES[team]} · ` : ""}${this.subtitle()}`, () => this.engage()));
+  }
+
+  /** React to pending ⇄ in-match changes (after each tick's snapshot). */
+  private syncPending() {
+    if (this.lost) return;
+    const p = this.pickingTeam(this.curById.get(this.session.localId));
+    if (p === this.pendingSeen) return;
+    this.pendingSeen = p;
+    if (p) this.enterPending();
+    else this.leavePending();
+  }
+
+  /** Slow flight between the map's showcase views while picking a team (no allocation). */
+  private overviewCamera(dt: number) {
+    this.overviewTime += dt;
+    const cam = this.gfx.camera;
+    const pts = this.session.map.showcase;
+    if (pts.length === 0) {
+      const r = this.session.map.halfSize;
+      cam.position.set(Math.sin(this.overviewTime * 0.04) * r, r * 0.45, Math.cos(this.overviewTime * 0.04) * r);
+      tmpV.set(0, 2, 0);
+    } else {
+      const t = (this.overviewTime / 14) % pts.length;
+      const i = Math.floor(t);
+      const f = t - i;
+      const e = f * f * (3 - 2 * f);
+      const a = pts[i],
+        b = pts[(i + 1) % pts.length];
+      cam.position.set(a.pos.x + (b.pos.x - a.pos.x) * e, a.pos.y + (b.pos.y - a.pos.y) * e, a.pos.z + (b.pos.z - a.pos.z) * e);
+      tmpV.set(a.look.x + (b.look.x - a.look.x) * e, a.look.y + (b.look.y - a.look.y) * e, a.look.z + (b.look.z - a.look.z) * e);
+    }
+    cam.lookAt(tmpV);
+    if (cam.fov !== 55) {
+      cam.fov = 55;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  private openPause(fromLobby = false, fromTeamPick = false) {
     this.paused = this.session.canPause;
     this.showOverlay(
       pauseMenu(this.settings, this.input, this.paused, {
-        resumeLabel: fromLobby ? "Back to lobby" : undefined,
-        onResume: () => (fromLobby && this.cur.phase === "waiting" ? this.showLobby() : this.engage()),
+        resumeLabel: fromLobby ? "Back to lobby" : fromTeamPick ? "Back to team select" : undefined,
+        onResume: () => (this.pendingSeen ? this.showTeamPick() : fromLobby && this.cur.phase === "waiting" ? this.showLobby() : this.engage()),
         onLeave: () => this.cb.onExit(),
         onLoadout: (l) => this.session.setLoadout(l),
       }),
@@ -411,7 +521,7 @@ export class ClientGame {
     // Mouse look every frame for minimum latency.
     const [mdx, mdy] = this.input.consumeMouse();
     this.frameMouse = [mdx, mdy];
-    if (this.input.enabled && meNow?.alive !== false) {
+    if (this.input.enabled && meNow?.alive !== false && meNow?.pending !== true) {
       const w = meNow ? WEAPONS[meNow.weapon] : WEAPONS.vanta;
       const ads = meNow?.ads ?? 0;
       const zoomScale = 1 + (w.adsFovScale - 1) * ads;
@@ -453,6 +563,7 @@ export class ClientGame {
         this.indexSnapshots();
         this.handleEvents(events);
         this.syncPhase();
+        this.syncPending();
         this.acc -= TICK_DT;
         n++;
       }
@@ -462,6 +573,8 @@ export class ClientGame {
     this.renderFrame(dt, alpha);
   }
 
+  /** Colour each third-person body was built with (rebuilt when a player changes team). */
+  private readonly avatarColor = new Map<string, number>();
   private audioSlot = 0;
   private slowTime = 0;
   private lastStepDown = -1e9;
@@ -580,7 +693,12 @@ export class ClientGame {
 
     // Camera.
     cam.rotation.order = "YXZ";
-    if (me.alive) {
+    const pending = me.pending === true;
+    if (pending) {
+      // Not in the match yet (team pick): a slow overview of the arena.
+      this.recoilCompP = this.recoilCompY = 0;
+      this.overviewCamera(dt);
+    } else if (me.alive) {
       const eye = PLAYER.standEye + (PLAYER.crouchEye - PLAYER.standEye) * local.crouch;
       // Autostep lifts the feet up to 0.45 m in one tick; ease the view through it.
       const dy = local.pos.y - this.lastFeetY;
@@ -648,27 +766,42 @@ export class ClientGame {
     const sprintKick = me.sprinting ? 4 : me.sliding ? 7 : 0;
     const fovTarget = baseV * (1 + (w.adsFovScale - 1) * adsEase) + sprintKick * (1 - adsEase);
     this.fovCurrent = lerp(this.fovCurrent, fovTarget, 1 - Math.exp(-18 * dt));
-    if (Math.abs(cam.fov - this.fovCurrent) > 0.01) {
+    if (!pending && Math.abs(cam.fov - this.fovCurrent) > 0.01) {
       cam.fov = this.fovCurrent;
       cam.updateProjectionMatrix();
     }
 
     // Avatars.
     for (const p of this.cur.players) {
-      if (p.id === this.session.localId) continue;
+      // Pending players (picking a team) are parked out of the match: no body.
+      if (p.id === this.session.localId || p.pending) continue;
       let av = this.avatars.get(p.id);
+      // Team switch (lobby, mode change): a body is built with its colour, so rebuild it
+      // once the alive, interpolated sample carries the new one. Rare, so the rebuild is fine.
+      if (av && p.alive && this.avatarColor.get(p.id) !== p.color) {
+        av.dispose();
+        this.avatars.delete(p.id);
+        av = undefined;
+      }
       if (!av) {
+        // Built once with its colour: wait until they're alive at the render tick. A
+        // remote's pending flag is the newest frame's, its colour/alive the interpolated
+        // one, so right after Deploy the sample is still parked and PENDING_COLOR grey.
+        if (!p.alive) continue;
         av = createCombatant(p.id, p.color);
         this.avatars.set(p.id, av);
+        this.avatarColor.set(p.id, p.color);
         this.gfx.scene.add(av.root);
       }
       const ip = this.interpPlayer(p.id, alpha)!;
       av.update(p, ip.pos, ip.yaw, ip.pitch, dt);
     }
     for (const [id, av] of this.avatars) {
-      if (!this.cur.players.some((p) => p.id === id)) {
+      const p = this.curById.get(id);
+      if (!p || p.pending) {
         av.dispose();
         this.avatars.delete(id);
+        this.avatarColor.delete(id);
       }
     }
 
@@ -682,7 +815,7 @@ export class ClientGame {
       }
       const moved = Math.hypot(pos.x - last.x, pos.z - last.z);
       last.copy(pos);
-      if (!p.alive || !p.grounded || p.sliding || p.crouch > 0.5 || moved > 2) continue;
+      if (!p.alive || p.pending || !p.grounded || p.sliding || p.crouch > 0.5 || moved > 2) continue;
       const acc = (this.stepDist.get(p.id) ?? 0) + moved;
       const stride = p.sprinting ? 2.6 : 2.1;
       if (acc > stride) {
@@ -731,7 +864,7 @@ export class ClientGame {
     cam.getWorldDirection(tmpV);
     this.audio.setListener(cam.position, tmpV);
 
-    this.gfx.setLowHealth(me.alive && me.health < 35 ? 1 - me.health / 35 : 0);
+    this.gfx.setLowHealth(me.alive && !pending && me.health < 35 ? 1 - me.health / 35 : 0);
 
     // HUD.
     // Newest sim spread (the cone the next round uses), eased ~35 ms so bloom
@@ -747,9 +880,9 @@ export class ClientGame {
         fps: this.fpsSmoothed,
         perf: { scale: this.gfx.effectiveScale, gpuMs: this.gfx.gpuMs },
         net: this.session.netStats?.() ?? null,
-        target: me.alive ? this.findTarget(alpha) : null,
+        target: me.alive && !pending ? this.findTarget(alpha) : null,
         scoped,
-        crosshairVisible: me.alive && ads < 0.5 && !me.sprinting,
+        crosshairVisible: me.alive && !pending && ads < 0.5 && !me.sprinting,
         view: { x: cam.position.x, z: cam.position.z, yaw: this.yaw },
       },
       dt,
@@ -760,7 +893,8 @@ export class ClientGame {
       const cd = this.overlay.querySelector<HTMLElement>("[data-countdown]");
       if (cd) cd.textContent = String(Math.max(0, Math.ceil(this.cur.nextMatchIn ?? 0)));
     }
-    if (!me.alive) this.death.update(me.respawnIn);
+    if (!me.alive && !pending) this.death.update(me.respawnIn);
+    if (this.pendingSeen && this.teamPick && this.overlay === this.teamPick.el) this.teamPick.update(this.cur);
     const waiting = this.cur.phase === "waiting";
     if (waiting && this.lobby && this.overlay === this.lobby.el) this.lobby.update(this.cur);
     toggleClass(this.lobbyBanner, "hidden", !waiting || this.overlay !== null);
@@ -973,22 +1107,28 @@ export class ClientGame {
     if (this.ended) return;
     this.ended = true;
     this.resultsTimer = setTimeout(() => {
-      if (!this.ended) return;
-      this.resultsShown = true;
-      this.input.enabled = false;
-      this.input.exitLock();
-      this.death.hide();
-      this.gfx.showViewmodel = false;
-      this.showOverlay(
-        resultsScreen(this.cur, this.session.localId, {
-          onPlayAgain: () => this.cb.onPlayAgain(),
-          onMenu: () => this.cb.onExit(),
-          online: this.session.online,
-          // Only lobby rooms carry `lobby` (the server sets hostId in quick-play rooms too).
-          lobby: this.cur.lobby !== undefined,
-        }),
-      );
+      // Still picking a team: the team pick shows the intermission countdown instead.
+      if (!this.ended || this.pendingSeen) return;
+      this.showResults();
     }, 2200);
+  }
+
+  /** Results screen of the match that just ended (online: counts down to the next round). */
+  private showResults() {
+    this.resultsShown = true;
+    this.input.enabled = false;
+    this.input.exitLock();
+    this.death.hide();
+    this.gfx.showViewmodel = false;
+    this.showOverlay(
+      resultsScreen(this.cur, this.session.localId, {
+        onPlayAgain: () => this.cb.onPlayAgain(),
+        onMenu: () => this.cb.onExit(),
+        online: this.session.online,
+        // Only lobby rooms carry `lobby` (the server sets hostId in quick-play rooms too).
+        lobby: this.cur.lobby !== undefined,
+      }),
+    );
   }
 
   /** Online: the server started the next round after intermission. */
@@ -999,6 +1139,12 @@ export class ClientGame {
     this.hud.reset();
     this.death.hide();
     this.gfx.showViewmodel = true;
+    if (this.pendingSeen) {
+      // Still picking a team: stay on the team pick (it shows the fresh scores).
+      this.gfx.showViewmodel = false;
+      if (!this.teamPick || this.overlay !== this.teamPick.el) this.showTeamPick();
+      return;
+    }
     this.hud.notice("New match", `First to ${this.cur.killLimit}`, true);
     if (!this.input.locked) this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
     else this.hideOverlay();
@@ -1009,6 +1155,8 @@ export class ClientGame {
     clearTimeout(this.resultsTimer);
     this.lobby?.dispose();
     this.lobby = null;
+    this.teamPick?.dispose();
+    this.teamPick = null;
     this.session.onConnection = undefined;
     for (const u of this.unsub) u();
     this.input.enabled = false;
