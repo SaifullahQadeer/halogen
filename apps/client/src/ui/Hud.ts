@@ -146,7 +146,7 @@ export class Hud {
   update(f: HudFrame, dt: number) {
     const { me, snap } = f;
     // Top bar.
-    setText(this.timer, snap.phase === "ended" ? "END" : snap.timeLeft > 0 ? fmtTime(snap.timeLeft) : "∞");
+    setText(this.timer, snap.phase === "waiting" ? "LOBBY" : snap.phase === "ended" ? "END" : snap.timeLeft > 0 ? fmtTime(snap.timeLeft) : "∞");
     const team = snap.mode === "tdm" ? teamIndex(me.color) : -1;
     if (team !== this.teamShown) {
       // Team modes: your team's total against the enemy's, in team colours.

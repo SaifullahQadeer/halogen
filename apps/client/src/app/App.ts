@@ -14,7 +14,7 @@ import { BackdropLibrary } from "../render/Backdrop";
 import { GunLibrary } from "../render/GunAssets";
 import { TextureLibrary } from "../render/Textures";
 import { GameRenderer } from "../render/GameRenderer";
-import { OnlineService } from "../net/OnlineService";
+import { OnlineService, servedByGameServer } from "../net/OnlineService";
 import { LocalSession } from "../session/LocalSession";
 import { NetworkSession } from "../session/NetworkSession";
 import type { Session } from "../session/Session";
@@ -41,7 +41,7 @@ const nextFrame = () =>
 export class App {
   private readonly settings = new Settings();
   private readonly audio = new AudioEngine();
-  private readonly online = new OnlineService();
+  private readonly online = new OnlineService(this.settings);
   private input!: Input;
   private gfx!: GameRenderer;
   private map!: MapDef;
@@ -64,6 +64,7 @@ export class App {
     const step = h("div", { class: "step" }, "Initialising");
     const loading = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "bar" }, bar), step);
     this.ui.append(loading);
+    const served = servedByGameServer().catch(() => false);
     const progress = async (p: number, label: string) => {
       bar.style.width = `${Math.round(p * 100)}%`;
       step.textContent = label;
@@ -121,7 +122,9 @@ export class App {
     this.settings.onChange(() => this.applySettings());
     this.installUiSounds();
     loading.remove();
-    this.showMenu();
+    // Opened from the game server itself (a friend's LAN link): straight to Online, so the
+    // lobby channel is joined and everyone shows up under "Players online" at once.
+    this.showMenu((await served) ? "online" : "play");
     requestAnimationFrame(this.loop);
     if (import.meta.env.DEV) {
       const self = this;
@@ -178,7 +181,7 @@ export class App {
         online: this.online,
         /** Quick-play into an online arena (server must be running). */
         quickOnline: async () => {
-          if (this.online.status !== "online") await this.online.connect(this.settings.data.serverUrl.trim() || `ws://${location.hostname}:2567`);
+          if (this.online.status !== "online") await this.online.connect(this.settings.data.serverUrl);
           const room = await this.online.quickPlay({ name: this.settings.data.playerName, loadout: this.settings.data.loadout });
           await this.startOnline(room);
         },

@@ -13,6 +13,7 @@ import {
   type PlayerSnapshot,
   type WeaponId,
   type WeaponSlot,
+  type MatchPhase,
   type WorldSnapshot,
 } from "@halogen/shared";
 import type { AudioEngine } from "../audio/AudioEngine";
@@ -24,8 +25,9 @@ import type { GameRenderer } from "../render/GameRenderer";
 import type { Session } from "../session/Session";
 import { DamageNumbers } from "../ui/DamageNumbers";
 import { Nameplates } from "../ui/Nameplates";
-import { h } from "../ui/dom";
+import { h, toggleClass } from "../ui/dom";
 import { Hud } from "../ui/Hud";
+import { MatchLobby } from "../ui/MatchLobby";
 import { clickToPlay, DeathScreen, pauseMenu, resultsScreen } from "../ui/Overlays";
 import { Scoreboard } from "../ui/Scoreboard";
 
@@ -141,6 +143,12 @@ export class ClientGame {
   private lost = false;
   private resultsTimer: ReturnType<typeof setTimeout> | undefined;
   private unsub: (() => void)[] = [];
+  /** Pre-match lobby overlay (online lobby rooms, phase "waiting"); built on first use. */
+  private lobby: MatchLobby | null = null;
+  /** Phase the UI last reacted to (lobby ⇄ live transitions). */
+  private phaseSeen: MatchPhase;
+  /** "Pre-match lobby" strip while walking around in phase "waiting". */
+  private readonly lobbyBanner = h("div", { class: "lobby-banner hidden" }, h("b", null, "Pre-match lobby"), h("span", null, "Esc · teams & start"));
 
   constructor(
     private readonly gfx: GameRenderer,
@@ -158,7 +166,7 @@ export class ClientGame {
     this.pitch = 0;
     this.hud = new Hud(settings.data);
     this.scoreboard = new Scoreboard(session.map.name);
-    this.root = h("div", { class: "screen", style: "pointer-events:none" }, this.dmgNums.el, this.hud.el, this.death.el, this.scoreboard.el);
+    this.root = h("div", { class: "screen", style: "pointer-events:none" }, this.dmgNums.el, this.hud.el, this.death.el, this.scoreboard.el, this.lobbyBanner);
     this.dmgNums.enabled = settings.data.damageNumbers;
     this.plates = new Nameplates(session.physics, (id) => this.interpCache.get(id));
     this.root.prepend(this.plates.el);
@@ -173,7 +181,9 @@ export class ClientGame {
         this.dmgNums.enabled = d.damageNumbers;
       }),
     );
-    this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
+    this.phaseSeen = this.cur.phase;
+    if (this.cur.phase === "waiting") this.showLobby();
+    else this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
     session.onConnection = (state, detail) => this.onConnection(state, detail);
   }
 
@@ -254,15 +264,54 @@ export class ClientGame {
       this.input.enabled = false;
       this.adsToggled = false;
       this.sprintToggled = false;
-      if (!this.ended) this.openPause();
+      if (this.ended) return;
+      // Esc in the pre-match lobby brings back the team / start screen instead of the pause menu.
+      if (this.cur.phase === "waiting") this.showLobby();
+      else this.openPause();
     }
   }
 
-  private openPause() {
+  // ── Pre-match lobby (online lobby rooms) ───────────────────────────
+  private showLobby() {
+    this.lobby ??= new MatchLobby(this.session, {
+      onPlay: () => this.engage(),
+      onMenu: () => this.openPause(true),
+      onLeave: () => this.cb.onExit(),
+    });
+    this.lobby.reset();
+    this.lobby.update(this.cur);
+    this.showOverlay(this.lobby.el);
+  }
+
+  /** React to lobby ⇄ live phase changes (after each tick's snapshot). */
+  private syncPhase() {
+    const phase = this.cur.phase;
+    if (phase === this.phaseSeen || this.lost) return;
+    const was = this.phaseSeen;
+    this.phaseSeen = phase;
+    if (phase === "waiting") {
+      // A lobby room back from results (or a fresh lobby): same teams, pick again / rematch.
+      this.ended = false;
+      this.resultsShown = false;
+      clearTimeout(this.resultsTimer);
+      this.hud.reset();
+      this.death.hide();
+      this.gfx.showViewmodel = true;
+      if (!this.input.locked) this.showLobby();
+      else this.hideOverlay();
+    } else if (phase === "live" && was === "waiting") {
+      this.hud.notice("Match started", `First to ${this.cur.killLimit}`, true);
+      if (this.input.locked) this.hideOverlay();
+      else this.showOverlay(clickToPlay("Click to deploy", `Match started · ${this.subtitle()}`, () => this.engage()));
+    }
+  }
+
+  private openPause(fromLobby = false) {
     this.paused = this.session.canPause;
     this.showOverlay(
       pauseMenu(this.settings, this.input, this.paused, {
-        onResume: () => this.engage(),
+        resumeLabel: fromLobby ? "Back to lobby" : undefined,
+        onResume: () => (fromLobby && this.cur.phase === "waiting" ? this.showLobby() : this.engage()),
         onLeave: () => this.cb.onExit(),
         onLoadout: (l) => this.session.setLoadout(l),
       }),
@@ -398,6 +447,7 @@ export class ClientGame {
         this.cur = this.session.snapshot();
         this.indexSnapshots();
         this.handleEvents(events);
+        this.syncPhase();
         this.acc -= TICK_DT;
         n++;
       }
@@ -706,6 +756,9 @@ export class ClientGame {
       if (cd) cd.textContent = String(Math.max(0, Math.ceil(this.cur.nextMatchIn ?? 0)));
     }
     if (!me.alive) this.death.update(me.respawnIn);
+    const waiting = this.cur.phase === "waiting";
+    if (waiting && this.lobby && this.overlay === this.lobby.el) this.lobby.update(this.cur);
+    toggleClass(this.lobbyBanner, "hidden", !waiting || this.overlay !== null);
   }
 
   /** Enemy under the crosshair (for the name/health tag). */
@@ -926,6 +979,8 @@ export class ClientGame {
           onPlayAgain: () => this.cb.onPlayAgain(),
           onMenu: () => this.cb.onExit(),
           online: this.session.online,
+          // Only lobby rooms carry `lobby` (the server sets hostId in quick-play rooms too).
+          lobby: this.cur.lobby !== undefined,
         }),
       );
     }, 2200);
@@ -947,6 +1002,8 @@ export class ClientGame {
   /** Tear down everything this match created. */
   dispose() {
     clearTimeout(this.resultsTimer);
+    this.lobby?.dispose();
+    this.lobby = null;
     this.session.onConnection = undefined;
     for (const u of this.unsub) u();
     this.input.enabled = false;

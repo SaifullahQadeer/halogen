@@ -7,6 +7,7 @@ import {
   type GameEvent,
   type ImpactInfo,
   type InputCommand,
+  type MatchMode,
   type MatchPhase,
   type MatchSettings,
   type PlayerSnapshot,
@@ -162,7 +163,8 @@ export class GameWorld {
           p.prevButtons = last.buttons;
         }
         p.respawnTimer -= dt;
-        if (p.respawnTimer <= 0 && this.phase === "live") this.spawn(p);
+        // Live matches and the pre-match lobby respawn; the results screen holds the dead.
+        if (p.respawnTimer <= 0 && this.phase !== "ended") this.spawn(p);
         continue;
       }
       for (let i = 0; i < cmds.length; i++) {
@@ -241,8 +243,71 @@ export class GameWorld {
       p.kills = p.deaths = p.assists = p.score = p.streak = 0;
       p.shotsFired = p.shotsHit = p.headshots = 0;
     }
-    for (const p of this.players.values()) this.spawn(p);
+    for (const p of this.players.values()) this.spawn(p, true);
     this.emit({ type: "match", phase: "live", winnerId: null });
+  }
+
+  /**
+   * Leave the pre-match lobby: scores and stats reset, everyone respawns on
+   * their team's side, the clock starts and a "match" live event goes out.
+   */
+  startMatch() {
+    this.restartMatch();
+  }
+
+  /**
+   * Pre-match lobby (phase "waiting"): nobody can fire or take damage and the
+   * clock is frozen at the full time limit. Everyone respawns on their team's
+   * side. Scores and stats of the last match stay visible until startMatch().
+   */
+  enterWaiting() {
+    this.phase = "waiting";
+    this.winnerId = null;
+    this.timeLeft = this.settings.timeLimit;
+    for (const p of this.players.values()) this.spawn(p, true);
+    this.emit({ type: "match", phase: "waiting", winnerId: null });
+  }
+
+  /**
+   * Team modes: move a player to team 0 (red) or 1 (blue). In the lobby they
+   * respawn on their new side at once. Returns false when nothing changed.
+   */
+  setTeam(id: string, team: number): boolean {
+    const p = this.players.get(id);
+    if (!p || this.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return false;
+    if (teamIndex(p.color) === team) return false;
+    p.color = TEAM_COLORS[team];
+    if (this.phase === "waiting") this.spawn(p, true);
+    return true;
+  }
+
+  /**
+   * Switch between "tdm" and "ffa" (lobby). Team mode deals everyone onto
+   * alternating teams in roster order (red first); free-for-all hands out
+   * `ffaColors` in roster order.
+   */
+  setMode(mode: MatchMode, ffaColors: readonly number[]) {
+    if (mode === this.settings.mode) return;
+    this.settings.mode = mode;
+    let i = 0;
+    const n = [0, 0];
+    for (const p of this.players.values()) {
+      if (mode === "tdm") {
+        const t = n[0] <= n[1] ? 0 : 1;
+        p.color = TEAM_COLORS[t];
+        n[t]++;
+      } else {
+        p.color = ffaColors.length ? ffaColors[i++ % ffaColors.length] : p.color;
+      }
+    }
+    if (this.phase === "waiting") for (const p of this.players.values()) this.spawn(p, true);
+  }
+
+  /** Kill/time limits (lobby). Outside a live match the clock shows the new limit. */
+  setLimits(killLimit: number, timeLimit: number) {
+    this.settings.killLimit = killLimit;
+    this.settings.timeLimit = timeLimit;
+    if (this.phase !== "live") this.timeLeft = timeLimit;
   }
 
   // ── Weapons ─────────────────────────────────────────────────────────
@@ -480,7 +545,8 @@ export class GameWorld {
   private kill(victim: SimPlayer, killer: SimPlayer | null, weapon: SimPlayer["weapons"][0]["id"], headshot: boolean) {
     victim.alive = false;
     victim.health = 0;
-    victim.deaths++;
+    // Lobby falls (the only way to die while waiting) don't count.
+    if (this.phase === "live") victim.deaths++;
     victim.streak = 0;
     victim.respawnTimer = PLAYER.respawnTime;
     victim.vel.x = victim.vel.y = victim.vel.z = 0;
@@ -521,14 +587,15 @@ export class GameWorld {
     }
   }
 
-  private spawn(p: SimPlayer) {
+  /** `home`: team modes pick only spawns on the team's own side (lobby, match start). */
+  private spawn(p: SimPlayer, home = false) {
     if (p.pendingLoadout) {
       p.applyLoadout(p.pendingLoadout);
       p.pendingLoadout = null;
     } else {
       for (const w of p.weapons) w.ammo = WEAPONS[w.id].magSize;
     }
-    const s = this.pickSpawn(p);
+    const s = this.pickSpawn(p, home || this.phase === "waiting");
     p.pos = { ...s.pos };
     p.vel = vec3();
     p.yaw = s.yaw;
@@ -557,13 +624,18 @@ export class GameWorld {
   }
 
   /** Prefer spawns far from (and out of sight of) living enemies. */
-  private pickSpawn(p: SimPlayer) {
+  private pickSpawn(p: SimPlayer, homeOnly = false) {
     const enemies = [...this.players.values()].filter((o) => o !== p && o.alive && !this.sameTeam(o, p));
     const team = this.teamOf(p);
+    // Red holds the west half (or the east when the map says so), blue the other.
+    const redWest = this.map.redSide !== "east";
+    const isHome = (x: number) => team >= 0 && ((team === 0) === redWest ? x < -2 : x > 2);
+    const strict = homeOnly && team >= 0 && this.map.spawns.some((s) => isHome(s.pos.x));
     let best = this.map.spawns[0];
     let bestScore = -Infinity;
     const eye = vec3();
     for (const s of this.map.spawns) {
+      if (strict && !isHome(s.pos.x)) continue;
       let minD = 60;
       let seen = false;
       eye.x = s.pos.x;
@@ -574,10 +646,16 @@ export class GameWorld {
         minD = Math.min(minD, d);
         if (!seen && d < 45 && this.physics.lineClear(e.eye(), eye)) seen = true;
       }
-      // Team modes: red holds the west half (or the east when the map says so), blue the other.
-      const redWest = this.map.redSide !== "east";
-      const home = team >= 0 && ((team === 0) === redWest ? s.pos.x < -2 : s.pos.x > 2) ? 14 : 0;
-      const score = minD - (seen ? 25 : 0) + home + this.rng.next() * 8;
+      const home = isHome(s.pos.x) ? 14 : 0;
+      // Don't stack on a living player (several spawn in the same tick at match start).
+      let crowded = false;
+      for (const o of this.players.values()) {
+        if (o !== p && o.alive && Math.abs(o.pos.x - s.pos.x) + Math.abs(o.pos.z - s.pos.z) < 1.5) {
+          crowded = true;
+          break;
+        }
+      }
+      const score = minD - (seen ? 25 : 0) - (crowded ? 30 : 0) + home + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = s;

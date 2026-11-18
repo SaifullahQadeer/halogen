@@ -17,6 +17,7 @@ import {
   type EventBatch,
   type GameEvent,
   type InputCommand,
+  type LobbySettings,
   type Loadout,
   type MatchMode,
   type MatchPhase,
@@ -68,6 +69,9 @@ interface Meta {
   roomName: string;
   mode: MatchMode;
   teamScores: [number, number];
+  hostId: string;
+  /** Lobby rooms only (undefined in quick-play rooms). */
+  lobby: LobbySettings | undefined;
 }
 
 // Loosely-typed view of the schema-decoded room state (decoded by reflection).
@@ -106,6 +110,11 @@ interface ArenaStateView {
   mode?: string;
   scoreA?: number;
   scoreB?: number;
+  timeLimit?: number;
+  lobby?: boolean;
+  hostId?: string;
+  botFill?: number;
+  botDifficulty?: string;
   players: { forEach(cb: (p: NetPlayerState, id: string) => void): void };
 }
 
@@ -234,15 +243,30 @@ export class NetworkSession implements Session {
 
   // ── Incoming state ──────────────────────────────────────────────────
   private readMeta(s: ArenaStateView): Meta {
+    const mode: MatchMode = s.mode === "ffa" ? "ffa" : "tdm";
+    // Reuse the previous lobby object while nothing changed (snapshot() hands it out every frame).
+    let lobby: LobbySettings | undefined;
+    if (s.lobby) {
+      const prev = this.meta?.lobby;
+      const botDifficulty = s.botDifficulty === "easy" || s.botDifficulty === "hard" ? s.botDifficulty : "normal";
+      const botFill = s.botFill ?? 0;
+      const timeLimit = s.timeLimit ?? 0;
+      lobby =
+        prev && prev.mode === mode && prev.botFill === botFill && prev.botDifficulty === botDifficulty && prev.killLimit === s.killLimit && prev.timeLimit === timeLimit
+          ? prev
+          : { mode, botFill, botDifficulty, killLimit: s.killLimit, timeLimit };
+    }
     return {
-      phase: s.phase === "ended" ? "ended" : "live",
+      phase: s.phase === "ended" ? "ended" : s.phase === "waiting" ? "waiting" : "live",
       timeLeft: s.timeLeft,
       nextMatchIn: s.nextMatchIn,
       killLimit: s.killLimit,
       winnerId: s.winnerId,
       roomName: s.roomName,
-      mode: s.mode === "ffa" ? "ffa" : "tdm",
+      mode,
       teamScores: [s.scoreA ?? 0, s.scoreB ?? 0],
+      hostId: s.hostId ?? "",
+      lobby,
     };
   }
 
@@ -331,11 +355,13 @@ export class NetworkSession implements Session {
     if (this.closed) return out;
     const rt = this.renderTick();
     cmd.viewTick = Math.round(rt * 100) / 100;
+    // Server phase before the replay: no shots predicted in the lobby ("waiting") or on the
+    // results screen. The Self message and the patch that flips the phase are sent together.
+    this.pred.phase = this.meta.phase;
     this.reconcile();
 
     this.pending.push(cmd);
     if (this.pending.length > MAX_PENDING) this.pending.shift();
-    this.pred.phase = this.meta.phase;
     if (this.me.alive) {
       for (const e of this.pred.predictTick(this.localId, cmd, true)) {
         if (e.type === "shot") this.cosmeticHits(e, rt);
@@ -588,6 +614,8 @@ export class NetworkSession implements Session {
       teamScores: this.meta.teamScores,
       players,
       nextMatchIn: this.meta.nextMatchIn,
+      hostId: this.meta.hostId || undefined,
+      lobby: this.meta.lobby,
     };
   }
 
@@ -616,6 +644,31 @@ export class NetworkSession implements Session {
 
   setLoadout(l: Loadout) {
     this.room.send(Msg.Loadout, l);
+  }
+
+  /** Lobby: switch to team 0 (red) or 1 (blue). The server ignores it outside a team-mode lobby. */
+  setTeam(team: 0 | 1) {
+    if (!this.closed) this.room.send(Msg.Team, { team });
+  }
+
+  /** Lobby host: start the match (ignored for anyone else). */
+  startMatch() {
+    if (!this.closed) this.room.send(Msg.Start);
+  }
+
+  /** Lobby host: change settings while waiting (partial; clamped server-side). */
+  setLobbySettings(s: Partial<LobbySettings>) {
+    if (!this.closed) this.room.send(Msg.LobbySettings, s);
+  }
+
+  /** True when this client is the lobby host. */
+  get isHost() {
+    return this.meta.hostId === this.localId;
+  }
+
+  /** Arena code (room id) for inviting friends. */
+  get roomId() {
+    return this.room.roomId;
   }
 
   dispose() {

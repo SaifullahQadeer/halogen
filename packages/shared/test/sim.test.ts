@@ -11,6 +11,7 @@ import {
   PLAYER,
   HITBOX,
   PLAYER_COLORS,
+  TEAM_COLORS,
   TICK_RATE,
   WEAPONS,
   emptyInput,
@@ -423,6 +424,115 @@ describe("team deathmatch", () => {
     expect(a.color).toBe(PLAYER_COLORS[0]);
     w.applyDamage(a, b, 500, false);
     expect(b.alive).toBe(false);
+  });
+});
+
+describe("pre-match lobby (phase waiting)", () => {
+  const lobbyWorld = () => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "tdm", timeLimit: 60, killLimit: 5 }, 9);
+    w.enterWaiting();
+    return w;
+  };
+  /** KILN: red holds the west half (x < -2), blue the east (x > 2). */
+  const onHomeSide = (w: GameWorld, p: SimPlayer) => (w.teamOf(p) === 0 ? p.pos.x < -2 : p.pos.x > 2);
+
+  it("nobody can fire or take damage, the clock is frozen, players spawn on their side", () => {
+    const w = lobbyWorld();
+    const a = addHuman(w, "a");
+    const b = addHuman(w, "b");
+    expect(w.phase).toBe("waiting");
+    expect([w.teamOf(a), w.teamOf(b)]).toEqual([0, 1]);
+    expect(onHomeSide(w, a) && onHomeSide(w, b)).toBe(true);
+    place(a, -2, 0.1, 0, 0);
+    place(b, -2, 0.1, -6, 0);
+    const ev = run(w, 90, () => ({ a: { buttons: Btn.Fire }, b: { buttons: Btn.Fire, moveZ: 1 } }));
+    expect(ev.some((e) => e.type === "shot" || e.type === "damage" || e.type === "dryfire")).toBe(false);
+    expect(a.weapons[0].ammo).toBe(WEAPONS.vanta.magSize);
+    expect(a.shotsFired).toBe(0);
+    expect(w.timeLeft).toBe(60);
+    b.protectedFor = 0;
+    w.applyDamage(a, b, 500, false);
+    expect(b.alive).toBe(true);
+    expect(b.health).toBe(PLAYER.maxHealth);
+    expect(w.phase).toBe("waiting");
+  });
+
+  it("falling off the map respawns without counting a death", () => {
+    const w = lobbyWorld();
+    const a = addHuman(w, "a");
+    place(a, 0, -30, 0);
+    run(w, 2, () => ({}));
+    expect(a.alive).toBe(false);
+    expect(a.deaths).toBe(0);
+    run(w, Math.ceil(PLAYER.respawnTime * TICK_RATE) + 2, () => ({}));
+    expect(a.alive).toBe(true);
+    expect(onHomeSide(w, a)).toBe(true);
+  });
+
+  it("setTeam recolours and moves the player to the new side (team modes only)", () => {
+    const w = lobbyWorld();
+    const a = addHuman(w, "a");
+    expect(w.teamOf(a)).toBe(0);
+    expect(w.setTeam("a", 1)).toBe(true);
+    expect(a.color).toBe(TEAM_COLORS[1]);
+    expect(w.teamOf(a)).toBe(1);
+    expect(onHomeSide(w, a)).toBe(true);
+    expect(w.setTeam("a", 1)).toBe(false); // already there
+    expect(w.setTeam("a", 2)).toBe(false);
+    expect(w.setTeam("nobody", 0)).toBe(false);
+    const f = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 99 }, 9);
+    f.enterWaiting();
+    addHuman(f, "x");
+    expect(f.setTeam("x", 0)).toBe(false);
+    expect(f.players.get("x")!.color).toBe(PLAYER_COLORS[0]);
+  });
+
+  it("setMode re-deals colours: tdm → ffa identity colours, ffa → tdm balanced teams", () => {
+    const w = lobbyWorld();
+    const ps = ["a", "b", "c"].map((id) => addHuman(w, id));
+    w.setTeam("b", 0); // a, b, red; c blue
+    w.setMode("ffa", [PLAYER_COLORS[1], PLAYER_COLORS[2], PLAYER_COLORS[3]]);
+    expect(ps.map((p) => p.color)).toEqual([PLAYER_COLORS[1], PLAYER_COLORS[2], PLAYER_COLORS[3]]);
+    expect(ps.every((p) => w.teamOf(p) === -1)).toBe(true);
+    w.setMode("tdm", PLAYER_COLORS);
+    expect(ps.map((p) => w.teamOf(p))).toEqual([0, 1, 0]);
+    expect(ps.every((p) => onHomeSide(w, p))).toBe(true);
+  });
+
+  it("startMatch resets scores, respawns everyone on their side and goes live; enterWaiting keeps teams", () => {
+    const w = lobbyWorld();
+    const [a, b, c] = ["a", "b", "c"].map((id) => addHuman(w, id));
+    w.setTeam("c", 1); // a red; b, c blue
+    a.kills = 4;
+    a.score = 400;
+    b.deaths = 3;
+    w.teamKills = [4, 0];
+    run(w, 1, () => ({})); // drain lobby events
+    w.startMatch();
+    expect(w.phase).toBe("live");
+    expect(w.teamKills).toEqual([0, 0]);
+    expect([a.kills, a.score, b.deaths]).toEqual([0, 0, 0]);
+    expect([a, b, c].every((p) => p.alive && onHomeSide(w, p))).toBe(true);
+    const ev = run(w, 30, () => ({}));
+    expect(ev.some((e) => e.type === "match" && e.phase === "live")).toBe(true);
+    expect(w.timeLeft).toBeLessThan(60);
+    // Live: damage works again.
+    b.protectedFor = 0;
+    w.applyDamage(a, b, 500, false);
+    expect(b.alive).toBe(false);
+    expect(w.teamKills).toEqual([1, 0]);
+    // Back to the lobby: same teams, last scores still visible, clock reset and frozen.
+    w.enterWaiting();
+    expect(w.phase).toBe("waiting");
+    expect([a, b, c].map((p) => w.teamOf(p))).toEqual([0, 1, 1]);
+    expect(a.kills).toBe(1);
+    expect(b.alive).toBe(true);
+    run(w, 30, () => ({}));
+    expect(w.timeLeft).toBe(60);
+  });
+
+  it("offline worlds still start live", () => {
+    expect(newWorld().phase).toBe("live");
   });
 });
 

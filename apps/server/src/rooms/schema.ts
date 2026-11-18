@@ -52,6 +52,16 @@ export const ArenaState = schema(
     mode: t.string(),
     scoreA: t.uint16(),
     scoreB: t.uint16(),
+    /** Seconds; 0 = unlimited. */
+    timeLimit: t.uint16(),
+    /** Created as a pre-match lobby room (phase "waiting" before each match). */
+    lobby: t.boolean(),
+    /** Session id of the lobby host. */
+    hostId: t.string(),
+    /** Lobby rooms: bots added at start. */
+    botFill: t.uint8(),
+    /** Lobby rooms: bot skill ("easy" | "normal" | "hard"). */
+    botDifficulty: t.string(),
     players: t.map(NetPlayer),
   },
   "ArenaState",

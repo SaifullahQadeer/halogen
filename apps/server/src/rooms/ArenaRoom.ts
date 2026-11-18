@@ -25,8 +25,11 @@ import {
   type GameEvent,
   type InputCommand,
   type JoinOptions,
+  type LobbySettings,
   type Loadout,
+  type MatchMode,
   type MatchSettings,
+  type RoomMember,
   type RoomMeta,
 } from "@halogen/shared";
 import { ArenaState, NetPlayer } from "./schema";
@@ -49,6 +52,8 @@ const MAX_QUEUE = 10;
 const JITTER_CUSHION = 2;
 const MAX_CMDS_PER_SEC = 100;
 const NAME_RE = /[^\p{L}\p{N} _\-.]/gu;
+/** Lobby metadata updates are batched over this window (joins/leaves arrive in bursts). */
+const META_COALESCE_MS = 100;
 /**
  * Event types only the acting player cares about — and that player already
  * predicted them locally, so the server never needs to send them.
@@ -56,6 +61,8 @@ const NAME_RE = /[^\p{L}\p{N} _\-.]/gu;
 const PREDICTED_SELF_ONLY = new Set<GameEvent["type"]>(["reload", "shell", "reloadend", "dryfire", "jump", "slide", "firemode"]);
 /** Edge-triggered buttons: if a command carrying one is dropped, the press moves to the next command. */
 const EDGE_BUTTONS = Btn.Fire | Btn.Reload | Btn.FireMode;
+const DIFFICULTIES = ["easy", "normal", "hard"] as const;
+const validDifficulty = (v: unknown): v is BotDifficulty => DIFFICULTIES.includes(v as BotDifficulty);
 
 /**
  * Authoritative online arena. Runs the same GameWorld as single-player at
@@ -76,6 +83,10 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   private ticksSinceFlush = 0;
   private intermission = 0;
   private displayName = "Arena";
+  /** Created with `lobby: true`: opens in (and returns to) the pre-match lobby. */
+  private lobbyRoom = false;
+  /** Session id of the host: the creator, then the next human by join order. */
+  private hostId = "";
   private simMs = { total: 0, ticks: 0, max: 0, samples: [] as number[] };
 
   override onCreate(options: Partial<CreateRoomOptions> & Partial<JoinOptions> = {}) {
@@ -85,7 +96,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       mode: options.mode === "ffa" ? "ffa" : "tdm",
       mapId: typeof options.mapId === "string" && MAPS[options.mapId] ? options.mapId : DEFAULT_MATCH.mapId,
       botCount: clampInt(options.botFill, 0, MAX_PLAYERS - 1, 3),
-      botDifficulty: (["easy", "normal", "hard"] as const).includes(options.botDifficulty as BotDifficulty) ? (options.botDifficulty as BotDifficulty) : "normal",
+      botDifficulty: validDifficulty(options.botDifficulty) ? options.botDifficulty : "normal",
       killLimit: clampInt(options.killLimit, 5, 100, DEFAULT_MATCH.killLimit),
       timeLimit: clampInt(options.timeLimit, 0, 30 * 60, DEFAULT_MATCH.timeLimit),
     };
@@ -95,13 +106,17 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.world = new GameWorld(settings, (Date.now() & 0xffff) + 1);
     this.bots = new BotManager(this.world, settings.botDifficulty, Date.now() & 0xffff);
     this.targetBots = settings.botCount;
+    this.lobbyRoom = options.lobby === true;
+    // Lobby rooms wait for the host's Start (no bots, frozen clock, no damage).
+    if (this.lobbyRoom) this.world.enterWaiting();
 
     this.state = new ArenaState();
     this.state.mapId = settings.mapId;
     this.state.roomName = this.displayName;
     this.state.killLimit = settings.killLimit;
     this.state.mode = settings.mode;
-    this.state.phase = "live";
+    this.state.phase = this.world.phase;
+    this.state.lobby = this.lobbyRoom;
     this.balanceBots();
     this.publishMeta();
 
@@ -110,6 +125,9 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       const lo = l as Loadout;
       if (lo && typeof lo === "object" && isValidLoadout(lo)) this.world.requestLoadout(client.sessionId, lo);
     });
+    this.onMessage(Msg.Team, (client: Client, msg: unknown) => this.switchTeam(client, msg));
+    this.onMessage(Msg.Start, (client: Client) => this.startFromLobby(client));
+    this.onMessage(Msg.LobbySettings, (client: Client, msg: unknown) => this.changeLobbySettings(client, msg));
     this.onMessage(Msg.Pong, (client: Client, sent: unknown) => {
       const seat = this.seats.get(client.sessionId);
       if (seat && typeof sent === "number") {
@@ -125,6 +143,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
         s.recvThisSecond = 0;
         s.client.send(Msg.Ping, now);
       }
+      // Safety net for listing changes made outside join/leave (coalesced, skipped when unchanged).
+      this.publishMeta();
     }, 1000);
   }
 
@@ -139,6 +159,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor() });
     const last = emptyInput(0);
     this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0 });
+    if (!this.hostId) this.hostId = client.sessionId;
     this.queueEvent({ type: "joined", player: client.sessionId, name });
     this.balanceBots();
     this.publishMeta();
@@ -167,6 +188,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.world.removePlayer(client.sessionId);
     this.seats.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
+    // Host leaves: the next human by join order (seats keep insertion order) takes over.
+    if (this.hostId === client.sessionId) this.hostId = this.seats.keys().next().value ?? "";
     this.balanceBots();
     this.publishMeta();
   }
@@ -191,19 +214,25 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     return PLAYER_COLORS[this.colorIdx++ % PLAYER_COLORS.length];
   }
 
-  /** humans + bots = min(humans + target bots, arena capacity). */
-  private balanceBots() {
-    const want = Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.seats.size));
+  /** humans + bots = min(humans + target bots, arena capacity); none while the lobby waits. */
+  private balanceBots(lobbyStart = false) {
+    const want = this.world.phase === "waiting" && !lobbyStart ? 0 : Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.seats.size));
     while (this.bots.count < want) this.bots.addBot(this.nextColor());
     while (this.bots.count > want) this.bots.removeBot(this.bots.ids()[0]);
   }
 
   private metaReady = false;
+  private metaPending = false;
+  private lastMetaJson = "";
 
-  /** Lobby listing: set directly during onCreate, persisted via setMatchmaking afterwards. */
-  private publishMeta() {
+  private buildMeta(): RoomMeta {
     const s = this.world.settings;
-    const meta: RoomMeta = {
+    const members: RoomMember[] = [];
+    for (const id of this.seats.keys()) {
+      const p = this.world.players.get(id);
+      if (p) members.push({ name: p.name, color: p.color });
+    }
+    return {
       roomName: this.displayName,
       mode: s.mode,
       mapId: s.mapId,
@@ -214,13 +243,87 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       timeLimit: s.timeLimit,
       botDifficulty: s.botDifficulty,
       phase: this.world.phase,
+      members,
+      ...(this.lobbyRoom ? { hostName: this.world.players.get(this.hostId)?.name ?? "" } : {}),
     };
-    if (!this.metaReady) {
-      this.metadata = meta;
-      this.metaReady = true;
-    } else {
-      void this.setMatchmaking({ metadata: meta }).catch(() => undefined);
+  }
+
+  // ── Pre-match lobby ────────────────────────────────────────────────
+  private get waiting() {
+    return this.lobbyRoom && this.world.phase === "waiting";
+  }
+
+  /** Msg.Team { team: 0 | 1 }: team modes, lobby only. */
+  private switchTeam(client: Client, msg: unknown) {
+    const team = (msg as { team?: unknown } | null)?.team;
+    if (!this.waiting || this.world.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return;
+    if (!this.seats.has(client.sessionId)) return;
+    if (this.world.setTeam(client.sessionId, team)) this.publishMeta();
+  }
+
+  /** Msg.Start: the host ends the lobby; bots fill in on the smaller teams. */
+  private startFromLobby(client: Client) {
+    if (!this.waiting || client.sessionId !== this.hostId) return;
+    this.intermission = 0;
+    // Bots join the smaller team (GameWorld.addPlayer) one by one, so teams come out balanced.
+    // They are added before startMatch so its home-side respawn places them on their own side
+    // too (a bot added after it would take a mid-match spawn, possibly on the enemy's half).
+    this.balanceBots(true);
+    this.world.startMatch();
+    this.publishMeta();
+  }
+
+  /** Msg.LobbySettings (partial): host only, lobby only; clamped exactly like the create options. */
+  private changeLobbySettings(client: Client, msg: unknown) {
+    if (!this.waiting || client.sessionId !== this.hostId || !msg || typeof msg !== "object") return;
+    const m = msg as Partial<Record<keyof LobbySettings, unknown>>;
+    const s = this.world.settings;
+    const mode: MatchMode = m.mode === "ffa" || m.mode === "tdm" ? m.mode : s.mode;
+    const botFill = clampInt(m.botFill, 0, MAX_PLAYERS - 1, s.botCount);
+    const difficulty = validDifficulty(m.botDifficulty) ? m.botDifficulty : s.botDifficulty;
+    const killLimit = clampInt(m.killLimit, 5, 100, s.killLimit);
+    const timeLimit = clampInt(m.timeLimit, 0, 30 * 60, s.timeLimit);
+    s.botCount = botFill;
+    this.targetBots = botFill;
+    if (difficulty !== s.botDifficulty) {
+      s.botDifficulty = difficulty;
+      this.bots.setDifficulty(difficulty);
     }
+    this.world.setLimits(killLimit, timeLimit);
+    // ffa → tdm deals humans onto alternating teams; tdm → ffa hands out identity colours.
+    if (mode !== s.mode) this.world.setMode(mode, this.ffaColors(this.world.players.size));
+    this.publishMeta();
+  }
+
+  private ffaColors(n: number) {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(this.nextColor());
+    return out;
+  }
+
+  /**
+   * Lobby listing: set directly during onCreate, persisted via setMatchmaking
+   * afterwards. Later calls are coalesced (a burst of joins publishes once,
+   * META_COALESCE_MS later) and skipped when nothing changed.
+   */
+  private publishMeta() {
+    if (!this.metaReady) {
+      const meta = this.buildMeta();
+      this.metadata = meta;
+      this.lastMetaJson = JSON.stringify(meta);
+      this.metaReady = true;
+      return;
+    }
+    if (this.metaPending) return;
+    this.metaPending = true;
+    this.clock.setTimeout(() => {
+      this.metaPending = false;
+      const meta = this.buildMeta();
+      const json = JSON.stringify(meta);
+      if (json === this.lastMetaJson) return;
+      this.lastMetaJson = json;
+      void this.setMatchmaking({ metadata: meta }).catch(() => undefined);
+    }, META_COALESCE_MS);
   }
 
   // ── Input ──────────────────────────────────────────────────────────
@@ -291,7 +394,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const events = this.world.step(inputs);
     this.bots.observe(events);
 
-    // Match lifecycle: intermission then restart.
+    // Match lifecycle: intermission, then restart (quick play) or back to the lobby (lobby rooms).
     if (this.world.phase === "ended") {
       if (this.intermission <= 0) {
         this.intermission = NET.intermission;
@@ -299,8 +402,12 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       }
       this.intermission -= TICK_DT;
       if (this.intermission <= 0) {
-        this.world.restartMatch();
         this.intermission = 0;
+        if (this.lobbyRoom) {
+          // Same teams, scores stay visible until the host starts again; bots leave.
+          this.world.enterWaiting();
+          this.balanceBots();
+        } else this.world.restartMatch();
         this.publishMeta();
       }
     }
@@ -345,6 +452,13 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     s.winnerId = w.winnerId ?? "";
     s.scoreA = w.teamKills[0];
     s.scoreB = w.teamKills[1];
+    s.mode = w.settings.mode;
+    s.timeLimit = w.settings.timeLimit;
+    s.hostId = this.hostId;
+    if (this.lobbyRoom) {
+      s.botFill = w.settings.botCount;
+      s.botDifficulty = w.settings.botDifficulty;
+    }
     for (const p of w.players.values()) {
       let n = s.players.get(p.id);
       if (!n) {
@@ -354,6 +468,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
         n.isBot = p.isBot;
         s.players.set(p.id, n);
       }
+      n.color = p.color; // team switches (lobby) recolour; delta-encoded, so free when unchanged
       n.x = Math.round(p.pos.x * Q.pos);
       n.y = Math.round(p.pos.y * Q.pos);
       n.z = Math.round(p.pos.z * Q.pos);

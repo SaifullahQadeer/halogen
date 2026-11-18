@@ -1,6 +1,7 @@
 import type {
   GameEvent,
   InputCommand,
+  LobbySettings,
   Loadout,
   MapDef,
   MatchSettings,
@@ -31,6 +32,12 @@ export interface Session {
   setLoadout(l: Loadout): void;
   /** Live network diagnostics (online sessions). */
   netStats?(): NetStats;
+  /** Pre-match lobby (online lobby rooms): switch to team 0 (red) or 1 (blue). */
+  setTeam?(team: 0 | 1): void;
+  /** Pre-match lobby host: start the match. */
+  startMatch?(): void;
+  /** Pre-match lobby host: change settings while waiting (partial). */
+  setLobbySettings?(s: Partial<LobbySettings>): void;
   /** Connection lifecycle notifications (online sessions). */
   onConnection?: (state: "unstable" | "restored" | "lost", detail?: string) => void;
   dispose(): void;

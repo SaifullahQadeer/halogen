@@ -11,13 +11,17 @@
   "scripts": {
     "dev": "npm run dev -w @halogen/client",
     "dev:server": "npm run dev -w @halogen/server",
+    "dev:lan": "node scripts/dev-lan.mjs",
     "build": "npm run build -w @halogen/client",
+    "host": "npm run build && npm run serve -w @halogen/server",
     "preview": "npm run preview -w @halogen/client",
     "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/client --noEmit && tsc -p apps/server --noEmit",
     "test": "vitest run",
     "smoke:server": "npm run smoke -w @halogen/server",
     "bench:sim": "tsx scripts/bench-sim.ts",
-    "test:net": "npm run nettest -w @halogen/server -- 10 120 12 && npm run test:reconnect -w @halogen/server && npm run test:cycle -w @halogen/server"
+    "test:net": "npm run nettest -w @halogen/server -- 10 120 12 && npm run test:reconnect -w @halogen/server && npm run test:cycle -w @halogen/server",
+    "test:lan": "npm run test:lan -w @halogen/server",
+    "test:lobby": "npm run test:lobby -w @halogen/server"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

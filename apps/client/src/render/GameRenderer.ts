@@ -154,7 +154,7 @@ export class GameRenderer {
   private height = 1;
   private readonly gpu: GpuTimer;
   /** Dynamic resolution: fraction of the configured render scale currently in use. */
-  private drs = { enabled: true, scale: 1, lastChange: 0, frameMs: [] as number[], probeAt: 0, probeBackoff: 8000 };
+  private drs = { enabled: false, scale: 1, lastChange: 0, frameMs: [] as number[], probeAt: 0, probeBackoff: 8000 };
   /** Last measured GPU frame time (ms), for the HUD. */
   gpuMs = 0;
 

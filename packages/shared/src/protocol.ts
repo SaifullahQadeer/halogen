@@ -70,7 +70,12 @@ export const DEFAULT_MATCH: MatchSettings = {
   botDifficulty: "normal",
 };
 
-export type MatchPhase = "live" | "ended";
+/**
+ * "waiting": pre-match lobby of an arena created with `lobby: true` — humans walk
+ * their team's side, nobody can fire or take damage, the clock is frozen, no
+ * bots yet; the host starts the match. "live": playing. "ended": results.
+ */
+export type MatchPhase = "waiting" | "live" | "ended";
 
 export interface PlayerSnapshot {
   id: string;
@@ -132,6 +137,20 @@ export interface WorldSnapshot {
   players: PlayerSnapshot[];
   /** Online intermission countdown (seconds) while phase is "ended". */
   nextMatchIn?: number;
+  /** Online lobby rooms: session id of the host (creator; passes to the next human if they leave). */
+  hostId?: string;
+  /** Online lobby rooms: the settings the host can still change while phase is "waiting". */
+  lobby?: LobbySettings;
+}
+
+/** Match settings the host edits in the pre-match lobby (C→S Msg.LobbySettings, partial). */
+export interface LobbySettings {
+  mode: MatchMode;
+  /** Bots added at start to fill the arena (balanced across teams). */
+  botFill: number;
+  botDifficulty: BotDifficulty;
+  killLimit: number;
+  timeLimit: number;
 }
 
 export interface ImpactInfo {
@@ -179,6 +198,12 @@ export const Msg = {
   Pong: "po",
   /** S→C packed authoritative state of the receiving player (prediction) */
   Self: "me",
+  /** C→S { team: 0 | 1 } — switch team (team modes, phase "waiting" only) */
+  Team: "tm",
+  /** C→S (no payload) — host starts the match from the lobby */
+  Start: "st",
+  /** C→S Partial<LobbySettings> — host changes settings while phase is "waiting" */
+  LobbySettings: "ls",
 } as const;
 
 /** Client → server input batch (last N commands, redundancy against drops). */
@@ -208,6 +233,45 @@ export interface CreateRoomOptions {
   botDifficulty: BotDifficulty;
   killLimit: number;
   timeLimit: number;
+  /**
+   * Open in a pre-match lobby (phase "waiting": pick teams, host presses Start)
+   * instead of starting at once. Create Arena sets it; quick-play rooms don't.
+   * After each match a lobby room returns to "waiting".
+   */
+  lobby?: boolean;
+}
+
+/** A human player in an arena room (lobby listing). */
+export interface RoomMember {
+  name: string;
+  /** Team / identity colour (TEAM_COLORS in team modes). */
+  color: number;
+}
+
+/**
+ * Someone connected to the server's lobby channel (in the menus). The lobby
+ * room broadcasts the full list as message "presence" (PresenceEntry[]) on
+ * every join, leave and rename. Join options: { name }; rename: client message
+ * "name" with { name }.
+ */
+export interface PresenceEntry {
+  /** Lobby session id. */
+  id: string;
+  name: string;
+  /** Server time (ms) the player connected. */
+  since: number;
+}
+
+/** GET /__halogen/info on the game server's HTTP port: how others on the network reach it. */
+export interface ServerInfo {
+  /** Host machine name. */
+  name: string;
+  port: number;
+  /** http://<lan-ip>:<port>/ for every non-internal IPv4 interface (open these to play). */
+  urls: string[];
+  version: string;
+  /** True when this server also serves the built game client (one address for everything). */
+  clientServed: boolean;
 }
 
 /** Lobby listing metadata published by every arena room. */
@@ -222,4 +286,8 @@ export interface RoomMeta {
   timeLimit: number;
   botDifficulty: BotDifficulty;
   phase: MatchPhase;
+  /** Humans in the room (names and colours), for the lobby member lists. */
+  members?: RoomMember[];
+  /** Callsign of the lobby host (lobby rooms). */
+  hostName?: string;
 }

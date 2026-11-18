@@ -69,7 +69,7 @@ export class BotManager {
   readonly nav: NavGraph;
   private readonly bots = new Map<string, BotState>();
   private readonly rng: Rng;
-  private readonly profile: DifficultyProfile;
+  private profile: DifficultyProfile;
   private counter = 0;
 
   constructor(
@@ -84,6 +84,11 @@ export class BotManager {
 
   get count() {
     return this.bots.size;
+  }
+
+  /** Change the skill of every bot (lobby settings). */
+  setDifficulty(difficulty: BotDifficulty) {
+    this.profile = PROFILES[difficulty];
   }
 
   addBot(color: number, name?: string): SimPlayer {

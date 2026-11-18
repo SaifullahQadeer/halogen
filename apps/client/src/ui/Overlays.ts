@@ -30,6 +30,8 @@ export interface PauseCallbacks {
   onResume: () => void;
   onLeave: () => void;
   onLoadout: (l: Loadout) => void;
+  /** Label of the resume button ("Back to lobby" when opened from the match lobby). */
+  resumeLabel?: string;
 }
 
 /** Pause menu with nested loadout / settings views. */
@@ -47,7 +49,7 @@ export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb:
           h(
             "div",
             { class: "pause-actions" },
-            h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onResume() }, "Resume"),
+            h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onResume() }, cb.resumeLabel ?? "Resume"),
             h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showLoadout() }, "Loadout"),
             h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showSettings() }, "Settings"),
             h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => confirmLeave() }, "Leave match"),
@@ -143,6 +145,8 @@ export interface ResultsCallbacks {
   onMenu: () => void;
   /** Online: the server starts the next match automatically after intermission. */
   online?: boolean;
+  /** Online lobby room: after intermission the arena returns to its pre-match lobby. */
+  lobby?: boolean;
 }
 
 /** End-of-match summary. */
@@ -179,7 +183,7 @@ export const resultsScreen = (snap: WorldSnapshot, localId: string, cb: ResultsC
           "div",
           { class: "actions" },
           h("button", { class: "btn", attrs: { type: "button" }, onclick: () => cb.onMenu() }, "Leave arena"),
-          h("div", { class: "next-match" }, "Next match in ", h("b", { attrs: { "data-countdown": "" } }, "–"), "s"),
+          h("div", { class: "next-match" }, cb.lobby ? "Back to the lobby in " : "Next match in ", h("b", { attrs: { "data-countdown": "" } }, "–"), "s"),
         )
       : h(
           "div",

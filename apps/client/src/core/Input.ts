@@ -37,6 +37,8 @@ export class Input {
     // Raw pointer updates (Chrome/Edge): delivered as the mouse reports instead of
     // batched to the next animation frame, so look input reaches the camera sooner.
     // mousemove stays the fallback; once raw updates arrive, mousemove is ignored.
+    // pointerrawupdate is secure-context only: on a plain-http LAN page it never
+    // fires, rawSeen stays false and mousemove carries the look input.
     window.addEventListener("pointerrawupdate", this.onRawMove as EventListener);
     window.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("blur", () => this.releaseAll());

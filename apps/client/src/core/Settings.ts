@@ -108,7 +108,7 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 1,
+  version: 2,
   playerName: "Operator",
   sensitivity: 2.0,
   sensitivityY: 1.0,
@@ -128,7 +128,9 @@ export const DEFAULT_SETTINGS: SettingsData = {
   quality: "high",
   qualityAuto: true,
   renderScale: 1,
-  dynamicResolution: true,
+  // Off by default (the user's choice: a fixed, sharp resolution). If a machine can't hold
+  // 45 fps, ClientGame.guardFrameRate steps the preset down, and only at Performance turns this on.
+  dynamicResolution: false,
   masterVolume: 0.8,
   sfxVolume: 0.9,
   ambienceVolume: 0.5,
@@ -178,6 +180,13 @@ export class Settings {
       stored = null;
     }
     this.data = merge(DEFAULT_SETTINGS, stored);
+    // v2: dynamic resolution became off by default; switch it off once for existing players too.
+    const v = typeof (stored as { version?: unknown } | null)?.version === "number" ? (stored as { version: number }).version : 1;
+    this.data.version = DEFAULT_SETTINGS.version;
+    if (stored && v < 2) {
+      this.data.dynamicResolution = false;
+      this.save();
+    }
     if (!isValidLoadout(this.data.loadout)) this.data.loadout = { ...DEFAULT_LOADOUT };
   }
 

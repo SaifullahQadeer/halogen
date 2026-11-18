@@ -6,10 +6,14 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
+    "serve": "tsx src/index.ts --production",
     "smoke": "tsx scripts/net-test.ts 4 0 6",
     "nettest": "tsx scripts/net-test.ts",
     "test:cycle": "tsx scripts/match-cycle-test.ts",
-    "test:reconnect": "tsx scripts/reconnect-test.ts"
+    "test:reconnect": "tsx scripts/reconnect-test.ts",
+    "test:lan": "tsx scripts/lan-test.ts",
+    "test:lobby": "tsx scripts/lobby-test.ts",
+    "lan:check": "tsx scripts/lan-live.ts"
   },
   "dependencies": {
     "@colyseus/core": "^0.18.28",

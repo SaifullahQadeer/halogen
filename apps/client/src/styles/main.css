@@ -631,6 +631,28 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .online-id { display: flex; flex-direction: column; gap: var(--s-4); }
 .online-id .input-row { display: flex; gap: var(--s-2); }
 .online-id .input-row .text-input { flex: 1 1 auto; min-width: 0; }
+/* Play on your network: LAN address + copy. */
+.net-card, .people-card { gap: var(--s-3); padding: var(--s-3) var(--s-4) var(--s-4); }
+.net-card .hint { margin: 0; }
+.net-row { align-items: center; }
+.net-url.text-input { height: 34px; font-family: var(--font-display); font-size: 14px; letter-spacing: 0.04em; color: var(--accent-2); cursor: text; }
+/* Players online: compact rows, scroll when long. */
+.people-list { display: flex; flex-direction: column; gap: 2px; max-height: 232px; overflow-y: auto; margin: 0 calc(-1 * var(--s-2)); padding: 0 var(--s-2); }
+.person { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--r-sm); }
+.person.you { background: rgba(255, 255, 255, 0.03); }
+.person.fresh { animation: person-new 2.4s var(--ease) both; }
+@keyframes person-new { 0%, 35% { background: var(--accent-2-soft); } 100% { background: transparent; } }
+.person-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--accent-2)); }
+.person-dot.idle { background: transparent; border: 1.5px solid var(--muted); }
+.person-info { display: flex; flex-direction: column; min-width: 0; }
+.person-info b { font-family: var(--font-display); font-size: 14px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person-info b small { font-family: var(--font-body); font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: 0.04em; }
+.person-info span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
+/* Arena cards: who's inside, as team-coloured chips. */
+.room-members { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.member-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 120px; padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, 0.25); font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-chip::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--muted)); }
 
 /* Lobby: map plan cards (left) and match settings (right). */
 .map-card.plan { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; min-height: 0; background: var(--panel-2); }
@@ -677,3 +699,58 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .nameplate .np-bar > i { display: block; height: 100%; background: var(--np); transform-origin: left; }
 .nameplate.low .np-bar > i { background: var(--danger); }
 .nameplate .np-chev { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid var(--np); will-change: opacity; }
+
+/* ── Match lobby (ui/MatchLobby.ts): pre-match teams, host settings, Start ── */
+.tag.lobby { background: rgba(255, 200, 61, 0.12); color: var(--warn); border-color: rgba(255, 200, 61, 0.35); }
+.overlay.match-lobby-overlay { background: rgba(5, 7, 9, 0.5); }
+.dialog.match-lobby { width: min(100%, 1040px); }
+.ml-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: var(--s-5); align-items: start; }
+.ml-main, .ml-side { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.ml-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+.ml-teams.ffa { grid-template-columns: 1fr; }
+.ml-team { --c: var(--accent-2); display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; padding: var(--s-3) var(--s-4) var(--s-4); border: 1px solid var(--line); border-top: 3px solid var(--c); border-radius: var(--r-lg); background: rgba(255, 255, 255, 0.02); transition: border-color var(--t-fast), background var(--t-fast); }
+.ml-team.mine { border-color: color-mix(in srgb, var(--c) 55%, transparent); border-top-color: var(--c); background: color-mix(in srgb, var(--c) 8%, transparent); }
+.ml-team-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.ml-team-head b { font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--c); }
+.ml-teams.ffa .ml-team-head b { color: var(--text); }
+.ml-team-head span { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.ml-list { display: flex; flex-direction: column; gap: 2px; min-height: 96px; max-height: 260px; overflow-y: auto; }
+.ml-player { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; border-radius: var(--r-sm); }
+.ml-player.you { background: rgba(255, 255, 255, 0.05); }
+.ml-player b { min-width: 0; font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-player small { font-size: 11px; color: var(--muted); letter-spacing: 0.06em; }
+.ml-host { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 200, 61, 0.12); border: 1px solid rgba(255, 200, 61, 0.35); color: var(--warn); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; flex: none; }
+.ml-crown { width: 10px; height: 7px; background: currentColor; clip-path: polygon(0 100%, 0 20%, 25% 60%, 50% 0, 75% 60%, 100% 20%, 100% 100%); }
+.ml-join { border-color: color-mix(in srgb, var(--c) 60%, transparent); color: var(--text); }
+.ml-join:hover { background: color-mix(in srgb, var(--c) 18%, transparent); }
+.ml-invite, .ml-settings { gap: var(--s-3); padding: var(--s-3) var(--s-4) var(--s-4); }
+.ml-invite .hint, .ml-settings .hint { margin: 0; }
+.ml-settings .segmented button { padding: 7px 8px; font-size: 12px; }
+.ml-settings .field-label { font-size: 11px; }
+.ml-start { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.ml-start .cta-line { text-shadow: none; }
+.ml-waiting { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 68px; padding: 0 var(--s-4); border: 1px dashed var(--line-2); border-radius: var(--r-lg); color: var(--text-2); font-size: 14px; letter-spacing: 0.04em; }
+.ml-waiting b { color: var(--text); font-family: var(--font-display); letter-spacing: 0.06em; }
+.ml-waiting .spinner { color: var(--warn); flex: none; }
+.ml-foot { align-items: center; }
+.ml-foot-gap { flex: 1 1 auto; }
+/* Walking around in the lobby: a small strip instead of the overlay. */
+.lobby-banner { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-radius: 999px; background: rgba(8, 10, 13, 0.72); border: 1px solid rgba(255, 200, 61, 0.4); color: var(--text-2); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; pointer-events: none; }
+.lobby-banner b { color: var(--warn); font-family: var(--font-display); font-weight: 600; letter-spacing: 0.14em; }
+@media (max-width: 900px) {
+  .ml-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .ml-teams { grid-template-columns: 1fr; }
+  .ml-foot { flex-wrap: wrap; }
+}
+
+/* Online panel: lobby rooms, host line, team-grouped member chips. */
+.room-row.waiting { border-color: rgba(255, 200, 61, 0.28); }
+.room-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-name .tag { flex: none; }
+.room-host { margin-top: 3px; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+.room-host b { color: var(--text-2); font-weight: 600; }
+.room-members.teams { flex-direction: column; gap: 4px; }
+.room-team { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.room-team-label { flex: none; width: 16px; height: 16px; display: inline-grid; place-items: center; border-radius: 4px; background: var(--c, var(--muted)); color: #fff; font-family: var(--font-display); font-size: 10px; font-weight: 700; }

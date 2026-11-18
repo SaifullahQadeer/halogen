@@ -78,7 +78,8 @@ export class SimPlayer {
   constructor(
     readonly id: string,
     public name: string,
-    readonly color: number,
+    /** Identity colour; in team modes the team (TEAM_COLORS), changed by GameWorld.setTeam / setMode. */
+    public color: number,
     readonly isBot: boolean,
     loadout: Loadout,
     public collider: RAPIER.Collider,

@@ -56,8 +56,15 @@ same `GameWorld` used offline; clients send intent, never results.
 * ≈ 8–10 KiB/s downstream per client; server tick ≈ 0.7 ms avg.
 
 ## Lobby
-* `LobbyRoom` + `enableRealtimeListing()`: the room list is pushed live.
-* Arenas publish `RoomMeta` (name, humans/bots, limits, difficulty, phase).
+* `HalogenLobby` (extends Colyseus' `LobbyRoom`) + `enableRealtimeListing()`:
+  the room list is pushed live (`rooms` / `+` / `-`).
+* Presence: the lobby keeps a `PresenceEntry` (`id`, `name`, `since`) per
+  client in the menus. Join options `{ name }` (sanitised like callsigns, max
+  16 chars, default "Operator"); rename with message `name` `{ name }`. The
+  full list goes out as `presence` on every join, leave and rename.
+* Arenas publish `RoomMeta` (name, humans/bots, limits, difficulty, phase) plus
+  `members` (humans: name + team colour). Updates are coalesced over 100 ms,
+  skipped when unchanged, and re-checked once a second.
 * Quick play (`joinOrCreate`), create with options, join from list or by code.
 * Bots fill empty slots and step aside as humans join (max 12 combatants,
   2–12 humans per arena).
@@ -66,10 +73,38 @@ same `GameWorld` used offline; clients send intent, never results.
 * Matches end on kill/time limit → 12 s intermission with results → the room
   restarts the match in place.
 
+## Play on your local network
+* `npm run host` builds the client and starts the server (`--production`).
+  One port (default 2567) carries everything: the built client
+  (`apps/client/dist`, static handler in `apps/server/src/http/static.ts`),
+  Colyseus matchmaking (`/matchmake/*`), WebSockets and `GET /__halogen/info`
+  (`ServerInfo`: host name, port, a `http://<lan-ip>:<port>/` URL per
+  non-internal IPv4 interface, version, `clientServed`; CORS `*` so the Vite dev
+  client can read it). Friends open the printed `http://<lan-ip>:2567`.
+* Browsers can't broadcast or use mDNS, so there is no auto-discovery: the host
+  shares the address the server prints (and `/__halogen/info` lists).
+* The server listens on all interfaces (`HOST` overrides, `PORT` sets the
+  port). Windows Firewall must allow Node.js on Private networks (see README).
+* Static serving: GET/HEAD only, no traversal or dot-files, hashed `/assets/*`
+  cached for a year, `index.html` no-cache, other files revalidate by ETag;
+  text files (JS/CSS/JSON/WASM/SVG) are gzipped once and cached in memory.
+  Navigations to unknown paths fall back to `index.html`; other misses 404.
+  Without a build, `/` shows a page telling the host to run `npm run build`.
+* `npm run dev:lan`: Vite with `--host` (friends open `http://<lan-ip>:5173`)
+  plus the server in watch mode (`scripts/dev-lan.mjs`, no extra dependencies).
+* Latency: home Wi-Fi is typically 2–10 ms RTT (wired ≈ 1 ms), so
+  prediction corrections stay near zero and the felt delay is dominated by the
+  fixed interpolation buffer (`NET.interpTicks`), the same for everyone. Busy
+  2.4 GHz Wi-Fi adds jitter, which the jitter cushion and input redundancy
+  absorb; a cable or 5 GHz helps the most. The host's server tick costs ≈ 0.3 ms,
+  so hosting and playing on the same machine is fine; the host's own frame
+  rate depends only on its GPU, as offline.
+
 ## Testing
 ```bash
 npm run smoke:server                         # 2 clients, quick
 npm run nettest -w @halogen/server -- 12 200 15   # 12 clients, 200 ms RTT, 15 s
+npm run test:lan                             # LAN hosting, presence, members
 ```
 `net-test` drives real `NetworkSession`s headlessly and asserts roster/kill
 replication, interpolation error vs the server's rewind pose, prediction
