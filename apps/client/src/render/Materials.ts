@@ -99,7 +99,7 @@ export class MaterialLibrary {
   readonly tex: TextureLibrary;
   private surfaces = new Map<MaterialId, SurfaceDef>();
   private drumSurface: SurfaceDef | null = null;
-  private scanSurfaces: SurfaceDef[] = [];
+  private scanSurfaces = new Map<string, SurfaceDef>();
 
   constructor(anisotropy: number) {
     this.tex = new TextureLibrary(anisotropy);
@@ -110,7 +110,7 @@ export class MaterialLibrary {
     const s = new Set<THREE.Material>();
     for (const d of this.surfaces.values()) s.add(d.material);
     if (this.drumSurface) s.add(this.drumSurface.material);
-    for (const r of this.scanSurfaces) s.add(r.material);
+    for (const r of this.scanSurfaces.values()) s.add(r.material);
     return s;
   }
 
@@ -127,15 +127,27 @@ export class MaterialLibrary {
    * Material for scanned model `i` (UV-mapped photo colour + normal map;
    * a neutral stone fallback when the textures are missing). Instanced.
    */
-  scan(i: number): SurfaceDef {
-    const hit = this.scanSurfaces[i];
+  scan(i: number, tint?: number): SurfaceDef {
+    const key = `${i}|${tint ?? ""}`;
+    const hit = this.scanSurfaces.get(key);
     if (hit) return hit;
-    const tx = this.tex.photo(`scan_${i}` as PhotoId);
-    if (tx) for (const t of [tx.map, tx.normalMap, tx.roughnessMap]) if (t) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const id = `scan_${i}` as PhotoId;
+    // Rocks (scans 0–2) are desert granite scans: pull their orange towards the grey-beige of alpine granite.
+    // Tinted scans (containers) are repainted, keeping a little of the rust and grime.
+    const tx =
+      tint !== undefined ? this.tex.photoTinted(id, tint, 0.3, 1.25) : i <= 2 ? this.tex.photoTinted(id, 0xe6dccb, 0.35, 1.22) : this.tex.photo(id);
+    if (tx)
+      for (const t of [tx.map, tx.normalMap, tx.roughnessMap])
+        if (t) {
+          // Repeat: some scans tile their UVs (the container's corrugated sides).
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.flipY = false; // glTF UV convention (the tinted colour map is a fresh canvas texture)
+          t.needsUpdate = true;
+        }
     const s = tx
       ? this.std({ map: tx.map, normalMap: tx.normalMap, roughnessMap: tx.roughnessMap, roughness: tx.roughnessMap ? 1 : 0.9, metalness: 0 }, 1)
       : this.std({ color: 0x7a746b, roughness: 0.92, metalness: 0, flatShading: true }, 1);
-    this.scanSurfaces[i] = s;
+    this.scanSurfaces.set(key, s);
     return s;
   }
 

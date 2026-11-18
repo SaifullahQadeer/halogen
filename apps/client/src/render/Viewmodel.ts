@@ -149,8 +149,10 @@ export class Viewmodel {
     if (!this.currentId) return;
     const k = KICK[this.currentId];
     const ads = this.adsT;
-    this.kickZv += k.z * 38 * (1 - 0.5 * ads);
-    this.kickRv += k.rot * 30 * (1 - 0.55 * ads);
+    // Aiming: the kick goes straight back instead of tipping the gun, so the
+    // sight stays on the bullet line (the camera recoil already shows the climb).
+    this.kickZv += k.z * 38 * (1 - 0.2 * ads);
+    this.kickRv += k.rot * 30 * (1 - 0.85 * ads);
     this.flashTime = 0.05;
     this.flash.rotation.z = Math.random() * Math.PI;
     const sc = this.currentId === "breaker" ? 1.6 : this.currentId === "ravager" ? 1.4 : this.currentId === "sting" ? 0.8 : 1.1;
@@ -159,6 +161,10 @@ export class Viewmodel {
   }
 
   private lastReload = -1;
+  /** Shell-fed reload: eased lift into the loading pose (survives interrupts without a pop). */
+  private shellPose = 0;
+  /** Shells counted in the tube last frame (-1 = not reloading). */
+  private lastShells = -1;
 
   onLand(speed: number) {
     this.landV -= Math.min(1.2, speed / 10) * 0.9;
@@ -186,10 +192,17 @@ export class Viewmodel {
     this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp(mouseDY * 0.00022, -0.035, 0.035) * swayScale, 10, dt);
     const breathe = Math.sin(this.time * 1.7) * 0.0022 * (1 - ads);
 
-    // Springs: recoil + landing.
+    // Springs: recoil + landing. Integrated in fixed 1/240 s substeps: one big
+    // step at a low frame rate (c·dt > 1) made the springs diverge and fling the
+    // gun off screen on the first shot.
     const spring = (x: number, v: number, k: number, c: number): [number, number] => {
-      v += (-k * x - c * v) * dt;
-      return [x + v * dt, v];
+      const n = Math.min(60, Math.max(1, Math.ceil(dt * 240)));
+      const h = dt / n;
+      for (let i = 0; i < n; i++) {
+        v += (-k * x - c * v) * h;
+        x += v * h;
+      }
+      return [x, v];
     };
     // Critically damped (c = 2√k): the gun settles after each round without wobbling.
     [this.kickZ, this.kickZv] = spring(this.kickZ, this.kickZv, 220, 29.7);
@@ -197,16 +210,43 @@ export class Viewmodel {
     [this.landY, this.landV] = spring(this.landY, this.landV, 160, 14);
 
     const r = s.reload >= 0 ? clamp01(s.reload) : -1;
-    // Reload beats: the mag seating and the charge at the end jolt the springs.
-    if (r >= 0 && this.lastReload >= 0) {
-      if (this.lastReload < 0.8 && r >= 0.8) this.kickRv += 2.6;
-      if (this.lastReload < 0.93 && r >= 0.93) {
-        this.kickZv += 0.5;
-        this.kickRv -= 1.6;
+    const shellFed = def.shellReload !== undefined;
+    let reloadT: number;
+    let thumb = 0;
+    if (shellFed) {
+      // Tube-fed: the gun rolls over to the loading port and stays there while
+      // shells go in one at a time (r × magSize = shells loaded + phase of the
+      // current one); it eases back up on the last shell or when the trigger
+      // cuts the reload short.
+      this.shellPose = damp(this.shellPose, r >= 0 ? 1 : 0, r >= 0 ? 10 : 13, dt);
+      if (r >= 0) {
+        const x = r * def.magSize;
+        const loaded = Math.floor(x + 1e-4);
+        const ph = x - loaded;
+        // Shell seated: a small shove through the springs.
+        if (this.lastShells >= 0 && loaded > this.lastShells) {
+          this.kickRv += 1.2;
+          this.kickZv -= 0.35;
+        }
+        this.lastShells = loaded;
+        // Thumb pushes the shell in during the second half of each step.
+        thumb = Math.sin(Math.PI * clamp01((ph - 0.35) / 0.6));
+      } else this.lastShells = -1;
+      reloadT = this.shellPose * 0.82;
+    } else {
+      // Reload beats: the mag seating and the charge at the end jolt the springs.
+      if (r >= 0 && this.lastReload >= 0) {
+        if (this.lastReload < 0.8 && r >= 0.8) this.kickRv += 2.6;
+        if (this.lastReload < 0.93 && r >= 0.93) {
+          this.kickZv += 0.5;
+          this.kickRv -= 1.6;
+        }
       }
+      reloadT = r >= 0 ? Math.sin(Math.PI * clamp01(r * 1.15 - 0.05)) : 0;
+      this.shellPose = 0;
+      this.lastShells = -1;
     }
     this.lastReload = r;
-    const reloadT = r >= 0 ? Math.sin(Math.PI * clamp01(r * 1.15 - 0.05)) : 0;
     const drawOff = 1 - easeOut(clamp01(s.draw));
     const sprint = this.sprintT * (1 - ads);
 
@@ -218,11 +258,11 @@ export class Viewmodel {
     const pz = hipZ + (m.adsZ - hipZ) * ads;
     this.rig.position.set(
       px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02,
-      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05,
-      pz + this.kickZ + sprint * 0.03,
+      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05 + thumb * 0.012,
+      pz + this.kickZ + sprint * 0.03 - thumb * 0.01,
     );
     this.rig.rotation.set(
-      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1,
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1 + thumb * 0.05,
       -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1,
       this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + bx * 2,
     );

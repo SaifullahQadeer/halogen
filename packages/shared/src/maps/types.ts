@@ -109,12 +109,18 @@ export interface LampDef {
  * Each model is normalised to a unit box, so `ScanDef.size` is its world size.
  */
 export const SCAN = {
-  cliffA: 0, // rock_face_01: 4.9 × 3.6 × 3.8 m source
-  cliffB: 1, // rock_face_02
-  boulder: 2, // rock_07 (elongated, ~1 : 0.86 : 1.9)
-  crate: 3, // wooden_crate_02: 0.53 × 0.46 × 1.16 m
+  cliff: 0, // namaqualand_cliff_01: wall of stacked granite boulders, 8.3 × 5.0 × 4.4 m source
+  boulderA: 1, // namaqualand_boulder_04: rounded granite boulder, 2.5 × 1.9 × 2.5 m
+  boulderB: 2, // namaqualand_boulder_03: granite boulder, 2.4 × 1.5 × 3.1 m
+  crate: 3, // "Wooden Boxes" (MaX3Dd, CC-BY): square crate, ~1 : 1.03 : 0.95
   drumBlue: 4, // barrel_03: 0.63 × 0.93 m
   drumRed: 5, // Barrel_01: 0.56 × 0.88 m
+  crateLong: 6, // "Wooden Boxes" long crate, ~1 : 1.05 : 1.29
+  // "Freight shipping container - Rusted" (Sousinho, CC-BY): three parts sharing one box,
+  // long axis X. Place all three with the same pos/size/yaw (and a paint `tint`).
+  containerFrame: 7,
+  containerDoors: 8,
+  containerSides: 9,
 } as const;
 
 /**
@@ -129,6 +135,10 @@ export interface ScanDef {
   /** Full extents the normalised model is scaled to. */
   size: [number, number, number];
   yaw: number;
+  /** Casts sun shadows (default true). Scenery outside the arena turns it off. */
+  shadow?: boolean;
+  /** Repaint colour (containers): the scan's colour map is recoloured, keeping its weathering. */
+  tint?: number;
 }
 
 /** Conifer (client visual, instanced, no collider: placed outside the playable area). */

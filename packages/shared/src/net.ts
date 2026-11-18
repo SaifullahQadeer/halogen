@@ -7,7 +7,7 @@ const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 /**
  * Authoritative state of one player, sent only to that player so it can
  * reconcile its client-side prediction. Packed as a flat number array
- * (≈40 numbers, msgpack-encoded ≈ 200 bytes) at the patch rate.
+ * (≈44 numbers, msgpack-encoded ≈ 200 bytes) at the patch rate.
  */
 export interface SelfState {
   ack: number;
@@ -53,6 +53,7 @@ export interface SelfState {
   shotsFired: number;
   shotsHit: number;
   headshots: number;
+  fireBuffer: number;
 }
 
 /**
@@ -105,10 +106,11 @@ export const packSelf = (p: SimPlayer, ack: number, tick: number): number[] => [
   p.shotsFired,
   p.shotsHit,
   p.headshots,
+  r4(p.fireBuffer),
 ];
 
 export const unpackSelf = (a: number[]): SelfState | null => {
-  if (!Array.isArray(a) || a.length < 43 || a.some((v) => typeof v !== "number" || !Number.isFinite(v))) return null;
+  if (!Array.isArray(a) || a.length < 44 || a.some((v) => typeof v !== "number" || !Number.isFinite(v))) return null;
   let i = 0;
   const n = () => a[i++];
   const b = () => a[i++] === 1;
@@ -156,6 +158,7 @@ export const unpackSelf = (a: number[]): SelfState | null => {
     shotsFired: n(),
     shotsHit: n(),
     headshots: n(),
+    fireBuffer: n(),
   };
 };
 
@@ -201,6 +204,7 @@ export const applySelf = (p: SimPlayer, s: SelfState) => {
   p.shotsFired = s.shotsFired;
   p.shotsHit = s.shotsHit;
   p.headshots = s.headshots;
+  p.fireBuffer = s.fireBuffer;
   syncCollider(p);
 };
 

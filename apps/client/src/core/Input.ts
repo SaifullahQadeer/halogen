@@ -34,6 +34,10 @@ export class Input {
     window.addEventListener("mousedown", this.onMouseDown);
     window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("mousemove", this.onMouseMove);
+    // Raw pointer updates (Chrome/Edge): delivered as the mouse reports instead of
+    // batched to the next animation frame, so look input reaches the camera sooner.
+    // mousemove stays the fallback; once raw updates arrive, mousemove is ignored.
+    window.addEventListener("pointerrawupdate", this.onRawMove as EventListener);
     window.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("blur", () => this.releaseAll());
     window.addEventListener("contextmenu", (e) => {
@@ -41,6 +45,7 @@ export class Input {
     });
     document.addEventListener("pointerlockchange", () => {
       this.locked = document.pointerLockElement === this.lockTarget;
+      this.rawSeen = false; // re-detect: some browsers stop raw updates across lock changes
       if (!this.locked) this.releaseAll();
       for (const l of this.lockListeners) l(this.locked);
     });
@@ -171,7 +176,15 @@ export class Input {
     this.down.delete(`Mouse${e.button}`);
   };
 
+  private rawSeen = false;
+  private onRawMove = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") return;
+    this.rawSeen = true;
+    this.onMouseMove(e);
+  };
+
   private onMouseMove = (e: MouseEvent) => {
+    if (e.type === "mousemove" && this.rawSeen) return;
     if (!(this.locked || this.bypassLock) || !this.enabled) return;
     // Guard against rare browser spikes on pointer-lock transitions.
     const dx = Math.max(-500, Math.min(500, e.movementX));

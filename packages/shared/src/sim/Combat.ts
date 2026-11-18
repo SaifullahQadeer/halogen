@@ -122,9 +122,14 @@ export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
   return Math.min(s, w.spread.max + w.spread.air);
 };
 
+/** Per-pellet jitter on a fixed pattern (cone units): enough to avoid a rigid stamp, small enough to stay reliable. */
+const PATTERN_JITTER = 0.1;
+
 /**
  * Deterministic pellet direction inside the cone. Uses (seed, shotIndex,
- * pellet) hashing so the same shot reproduces on any host.
+ * pellet) hashing so the same shot reproduces on any host. With a
+ * `pattern` (cone-radius units, see `WeaponDef.pelletPattern`) the pellet
+ * takes its fixed slot, the whole pattern rotated per shot plus a small jitter.
  */
 export const pelletDirection = (
   yaw: number,
@@ -134,6 +139,7 @@ export const pelletDirection = (
   shotIndex: number,
   pellet: number,
   out: Vec3,
+  pattern?: readonly (readonly [number, number])[],
 ): Vec3 => {
   const sy = Math.sin(yaw),
     cy = Math.cos(yaw),
@@ -148,10 +154,23 @@ export const pelletDirection = (
   const ux = sy * sp,
     uy = cp,
     uz = cy * sp;
-  const a = hash01(seed, shotIndex, pellet * 2) * Math.PI * 2;
-  const r = Math.tan(spread) * Math.sqrt(hash01(seed, shotIndex, pellet * 2 + 1));
-  const ox = Math.cos(a) * r,
+  const cone = Math.tan(spread);
+  let ox: number, oy: number;
+  const slot = pattern ? pattern[pellet % pattern.length] : undefined;
+  if (slot) {
+    const rot = hash01(seed, shotIndex, 1009) * Math.PI * 2;
+    const c = Math.cos(rot),
+      s = Math.sin(rot);
+    const jx = (hash01(seed, shotIndex, pellet * 2) - 0.5) * 2 * PATTERN_JITTER;
+    const jy = (hash01(seed, shotIndex, pellet * 2 + 1) - 0.5) * 2 * PATTERN_JITTER;
+    ox = (slot[0] * c - slot[1] * s + jx) * cone;
+    oy = (slot[0] * s + slot[1] * c + jy) * cone;
+  } else {
+    const a = hash01(seed, shotIndex, pellet * 2) * Math.PI * 2;
+    const r = cone * Math.sqrt(hash01(seed, shotIndex, pellet * 2 + 1));
+    ox = Math.cos(a) * r;
     oy = Math.sin(a) * r;
+  }
   out.x = fx + rx * ox + ux * oy;
   out.y = fy + uy * oy;
   out.z = fz + rz * ox + uz * oy;

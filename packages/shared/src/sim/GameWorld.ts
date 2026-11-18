@@ -18,6 +18,21 @@ import { simulateMovement, syncCollider } from "./Movement";
 import { PhysicsWorld } from "./PhysicsWorld";
 import { SimPlayer } from "./SimPlayer";
 
+/**
+ * Reload progress for views (HUD bar, viewmodel), -1 when not reloading.
+ * Shell-fed weapons report the tube filling: (shells loaded + current
+ * shell's progress) / magSize, so `frac(reload × magSize)` is the phase of
+ * the shell going in now (0 during the initial lift).
+ */
+export const reloadProgress = (p: SimPlayer): number => {
+  if (p.reloadTimer < 0) return -1;
+  const w = p.weapon;
+  const sr = w.shellReload;
+  if (!sr) return Math.min(1, Math.max(0, 1 - p.reloadTimer / w.reloadTime));
+  const phase = Math.min(1, Math.max(0, 1 - p.reloadTimer / sr.perShell));
+  return Math.min(1, (p.weapons[p.slot].ammo + Math.min(phase, 0.999)) / w.magSize);
+};
+
 export interface AddPlayerOptions {
   id: string;
   name: string;
@@ -31,6 +46,12 @@ const SCORE_HEADSHOT_BONUS = 25;
 const SCORE_ASSIST = 50;
 const ASSIST_MIN_DAMAGE = 35;
 const ASSIST_WINDOW = 10;
+/**
+ * How long (s) a semi/burst trigger pull is held while the weapon is not yet
+ * ready. Whole ticks. Without it, a click a few ms early in a pump cycle was
+ * silently dropped, so spam-clicking a shotgun fired only every other cycle.
+ */
+const TRIGGER_BUFFER = 12 * TICK_DT;
 
 /**
  * Authoritative match simulation. Host-agnostic: the browser runs it for
@@ -235,12 +256,15 @@ export class GameWorld {
       p.bloom = 0;
       p.burstLeft = 0;
       p.sprayIndex = 0;
+      p.fireBuffer = 0;
     }
     const w = p.weapon;
     const rt = p.weapons[p.slot];
+    const shell = w.shellReload;
     p.cooldown = Math.max(-dt, p.cooldown - dt);
     p.drawTimer = Math.max(0, p.drawTimer - dt);
     p.sinceShot = Math.min(10, p.sinceShot + dt);
+    p.fireBuffer = Math.max(0, p.fireBuffer - dt);
     // A short pause resets the spray: the next round is a "first shot" again.
     if (p.sinceShot > Math.max(0.3, w.fireInterval * 2.2) && p.burstLeft === 0) p.sprayIndex = 0;
 
@@ -250,20 +274,53 @@ export class GameWorld {
       this.emit({ type: "firemode", player: p.id, weapon: w.id, mode: w.fireModes[rt.mode] });
     }
 
+    const mode = w.fireModes[rt.mode] ?? w.fireModes[0];
+    const pulled = (pressed & Btn.Fire) !== 0;
+    // Semi/burst: remember a pull made a moment before the gun is ready.
+    if (pulled && mode !== "auto") p.fireBuffer = TRIGGER_BUFFER;
+
     // Reload progress.
     if (p.reloadTimer >= 0) {
       p.reloadTimer -= dt;
-      if (p.reloadTimer <= 0) {
+      if (shell) {
+        // One shell per step (whole ticks; the epsilon keeps float error from adding a tick).
+        if (p.reloadTimer <= 1e-6) {
+          rt.ammo = Math.min(w.magSize, rt.ammo + 1);
+          this.emit({ type: "shell", player: p.id, weapon: w.id, ammo: rt.ammo });
+          if (rt.ammo < w.magSize) p.reloadTimer += shell.perShell;
+          else {
+            p.reloadTimer = -1;
+            p.cooldown = Math.max(p.cooldown, shell.end);
+            this.emit({ type: "reloadend", player: p.id, weapon: w.id, interrupted: false });
+          }
+        }
+      } else if (p.reloadTimer <= 0) {
         rt.ammo = w.magSize;
         p.reloadTimer = -1;
       }
     }
     const startReload = () => {
       if (p.reloadTimer >= 0 || rt.ammo >= w.magSize || p.drawTimer > 0) return;
-      p.reloadTimer = w.reloadTime;
-      this.emit({ type: "reload", player: p.id, weapon: w.id });
+      p.burstLeft = 0;
+      if (shell) {
+        p.reloadTimer = shell.start + shell.perShell;
+        this.emit({ type: "reload", player: p.id, weapon: w.id, shells: w.magSize - rt.ammo });
+      } else {
+        p.reloadTimer = w.reloadTime;
+        this.emit({ type: "reload", player: p.id, weapon: w.id });
+      }
     };
     if (pressed & Btn.Reload) startReload();
+
+    // Shell-by-shell: the trigger cuts the reload short (the shot follows once the gun is back up).
+    if (shell && p.reloadTimer >= 0 && rt.ammo > 0 && p.fireBuffer > 0 && this.phase === "live") {
+      p.reloadTimer = -1;
+      p.cooldown = Math.max(p.cooldown, shell.interrupt);
+      // Hold the pull until the gun is ready, including a pump cycle still running
+      // (reload pressed right after a shot): otherwise the reload is cut and the shot lost.
+      p.fireBuffer = Math.max(p.fireBuffer, p.cooldown + dt);
+      this.emit({ type: "reloadend", player: p.id, weapon: w.id, interrupted: true });
+    }
 
     // Aim down sights.
     const wantAds = (cmd.buttons & Btn.Ads) !== 0 && !p.sprinting && p.reloadTimer < 0 && !p.sliding;
@@ -271,15 +328,16 @@ export class GameWorld {
     p.ads = wantAds ? Math.min(1, p.ads + adsRate) : Math.max(0, p.ads - adsRate * 1.4);
 
     // Fire.
-    const mode = w.fireModes[rt.mode] ?? w.fireModes[0];
     const canFire = this.phase === "live" && !p.sprinting && p.drawTimer <= 0 && p.reloadTimer < 0;
     if (!canFire) p.burstLeft = 0;
-    const pulled = (pressed & Btn.Fire) !== 0;
+    // A fresh pull, or one buffered during the last few ticks of the cycle.
+    const trigger = pulled || p.fireBuffer > 0;
     // Cooldowns are whole ticks; the epsilon keeps float error from adding a tick.
     const ready = p.cooldown <= 1e-6;
-    if (mode === "burst" && pulled && p.burstLeft === 0 && canFire && ready && rt.ammo > 0) p.burstLeft = w.burst.count;
-    const wantsFire = mode === "auto" ? (cmd.buttons & Btn.Fire) !== 0 : mode === "burst" ? p.burstLeft > 0 || pulled : pulled;
+    if (mode === "burst" && trigger && p.burstLeft === 0 && canFire && ready && rt.ammo > 0) p.burstLeft = w.burst.count;
+    const wantsFire = mode === "auto" ? (cmd.buttons & Btn.Fire) !== 0 : mode === "burst" ? p.burstLeft > 0 || trigger : trigger;
     if (wantsFire && canFire && ready) {
+      p.fireBuffer = 0;
       if (rt.ammo <= 0) {
         p.burstLeft = 0;
         if (pulled) this.emit({ type: "dryfire", player: p.id });
@@ -333,7 +391,7 @@ export class GameWorld {
     const impacts: ImpactInfo[] = [];
     const damage = new Map<SimPlayer, { amount: number; head: boolean }>();
     for (let i = 0; i < w.pellets; i++) {
-      const dir = pelletDirection(aimYaw, aimPitch, spread, p.seed, p.shotIndex, i, this.dirTmp);
+      const dir = pelletDirection(aimYaw, aimPitch, spread, p.seed, p.shotIndex, i, this.dirTmp, w.pelletPattern);
       const tr = traceShot(this.physics, p, this.players.values(), poseOf, origin, dir, w.range);
       impacts.push({ point: tr.point, normal: tr.normal, playerId: tr.victim?.id ?? null, headshot: tr.headshot, hit: tr.hit });
       if (tr.victim) {
@@ -430,6 +488,7 @@ export class GameWorld {
     victim.sprinting = false;
     victim.ads = 0;
     victim.reloadTimer = -1;
+    victim.fireBuffer = 0;
 
     if (killer && killer !== victim) {
       killer.kills++;
@@ -486,6 +545,8 @@ export class GameWorld {
     p.drawTimer = p.weapon.drawTime * 0.6;
     p.reloadTimer = -1;
     p.cooldown = 0;
+    p.fireBuffer = 0;
+    p.burstLeft = 0;
     p.ads = 0;
     p.bloom = 0;
     p.recoilPitch = p.recoilYaw = 0;
@@ -576,7 +637,7 @@ export class GameWorld {
       loadout: { ...(p.pendingLoadout ?? p.loadout) },
       ammo: [p.weapons[0].ammo, p.weapons[1].ammo],
       fireMode: w.fireModes[p.weapons[p.slot].mode] ?? w.fireModes[0],
-      reload: p.reloadTimer >= 0 ? 1 - p.reloadTimer / w.reloadTime : -1,
+      reload: reloadProgress(p),
       draw: w.drawTime > 0 ? 1 - p.drawTimer / w.drawTime : 1,
       ads: p.ads,
       spread: currentSpread(p, w),

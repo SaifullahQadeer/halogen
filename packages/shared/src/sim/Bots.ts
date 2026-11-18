@@ -28,7 +28,7 @@ const PROFILES: Record<BotDifficulty, DifficultyProfile> = {
   hard: { reaction: [0.18, 0.3], turnRate: 13, aimError: 0.03, settle: 0.42, fireCone: 1.3, burst: [0.4, 0.8], pause: [0.1, 0.22], headChance: 0.5, jumpChance: 0.3, viewRange: 85 },
 };
 
-const PREFERRED_RANGE: Record<WeaponId, number> = { vanta: 17, breaker: 6, ravager: 8, lance: 32, sting: 12 };
+const PREFERRED_RANGE: Record<WeaponId, number> = { vanta: 17, breaker: 4, ravager: 5, lance: 32, sting: 12 };
 
 export const BOT_NAMES = ["Rook", "Vesper", "Kestrel", "Mako", "Jinx", "Orbit", "Talon", "Nyx", "Brass", "Quill", "Cinder", "Sable"];
 export const PLAYER_COLORS = [0xff6a2b, 0x2fd6c5, 0xffd23f, 0xa78bfa, 0xf472b6, 0x60a5fa, 0x84cc16, 0xf87171, 0x34d399, 0xfbbf24];

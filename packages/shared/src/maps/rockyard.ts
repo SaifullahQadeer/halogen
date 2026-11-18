@@ -11,9 +11,9 @@ import { SCAN, type BoxDef, type CylinderDef, type DecalDef, type MapDef, type M
  *   spawn   │ SW red box                         SE blue box │  spawn
  *            south lane: blue + red containers, drums
  *
- * The playable floor is an oval (semi-axes A × B) ringed by scanned cliff
- * rocks (visual) behind an invisible collision wall, with pines and distant
- * mountains beyond (client backdrop, `theme: "wild"`). Rocks inside the arena
+ * The playable floor is an oval (semi-axes A × B) ringed by walls of stacked
+ * granite boulders (scans, visual) behind an invisible collision wall, with
+ * pines on top and a photographed valley beyond (client backdrop, `theme: "wild"`). Rocks inside the arena
  * get conservative box colliders slightly inside their visual hull.
  */
 const A = 36; // oval semi-axis, X (west–east)
@@ -74,71 +74,97 @@ const oval = (a: number, out: number): { x: number; z: number; yaw: number } => 
   }
 }
 
-// Cliff ring: a front row of rock faces (inner face ≈ 1.5 m beyond the wall),
-// a taller back row, both turned so the scan's open face looks into the arena.
+// Boulder walls: a front row of stacked-granite cliff scans (inner face ≈ 1.5 m
+// beyond the collision wall) and a taller back row, both turned so the open
+// face looks into the arena; pines grow on top and on the slopes behind.
 {
   const n = 30;
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + range(-0.03, 0.03);
-    const depth = range(6, 8);
-    const p = oval(a, 1.6 + depth / 2);
-    scans.push({ model: i % 2, pos: [p.x, -0.3, p.z], size: [range(9.5, 12.5), range(6, 9.5), depth], yaw: p.yaw + range(-0.12, 0.12) });
+    const w = range(11, 14);
+    const h = w * range(0.72, 0.9);
+    const depth = w * 0.55;
+    const p = oval(a, 1.4 + depth / 2);
+    scans.push({ model: SCAN.cliff, pos: [p.x, -0.4, p.z], size: [w, h, depth], yaw: p.yaw + range(-0.15, 0.15), shadow: false });
+    // A pine on roughly every other boulder pile, rooted near the top.
+    if (rnd() < 0.55) {
+      const t = oval(a + range(-0.05, 0.05), 1.4 + depth * 0.75);
+      trees.push({ pos: [t.x, h * 0.72, t.z], height: range(7, 11) });
+    }
   }
-  const m = 22;
+  const m = 24;
   for (let i = 0; i < m; i++) {
     const a = ((i + 0.5) / m) * Math.PI * 2 + range(-0.05, 0.05);
-    const depth = range(9, 12);
-    const p = oval(a, 8 + depth / 2);
-    scans.push({ model: (i + 1) % 2, pos: [p.x, -0.5, p.z], size: [range(15, 20), range(11, 17), depth], yaw: p.yaw + range(-0.2, 0.2) });
+    const w = range(16, 21);
+    const h = w * range(0.75, 0.95);
+    const depth = w * 0.55;
+    const p = oval(a, 7.5 + depth / 2);
+    scans.push({ model: SCAN.cliff, pos: [p.x, -0.6, p.z], size: [w, h, depth], yaw: p.yaw + range(-0.25, 0.25), shadow: false });
+    if (rnd() < 0.7) {
+      const t = oval(a + range(-0.04, 0.04), 7.5 + depth * 0.7);
+      trees.push({ pos: [t.x, h * 0.75, t.z], height: range(9, 14) });
+    }
   }
-  // Fallen boulders at the cliff foot (inside the wall only where they can't trap anyone).
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2 + 0.11;
-    const p = oval(a, 0.6);
-    const s = range(1.6, 2.6);
-    scans.push({ model: SCAN.boulder, pos: [p.x, -0.15, p.z], size: [s, s * range(0.5, 0.75), s * 1.6], yaw: p.yaw + range(-0.6, 0.6) });
+  // Loose boulders at the foot of the walls.
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.11;
+    const p = oval(a, 0.7);
+    const k = range(0.8, 1.25);
+    const model = i % 2 ? SCAN.boulderA : SCAN.boulderB;
+    const size: [number, number, number] = model === SCAN.boulderA ? [2.5 * k, 1.9 * k, 2.5 * k] : [2.4 * k, 1.5 * k, 3.0 * k];
+    scans.push({ model, pos: [p.x, -0.2, p.z], size, yaw: rnd() * 6.28, shadow: false });
   }
-  // Pine forest on the slopes behind the cliffs.
-  for (let i = 0; i < 230; i++) {
+  // Pine forest on the slopes behind the walls.
+  for (let i = 0; i < 200; i++) {
     const a = rnd() * Math.PI * 2;
-    const out = 12 + rnd() * rnd() * 70;
-    trees.push({ pos: [Math.cos(a) * (A + out), 0, Math.sin(a) * (B + out)], height: range(11, 21) + out * 0.08 });
+    const out = 16 + rnd() * rnd() * 70;
+    trees.push({ pos: [Math.cos(a) * (A + out), 2 + out * 0.12, Math.sin(a) * (B + out)], height: range(12, 20) + out * 0.08 });
   }
 }
 
 // ── Containers & props ────────────────────────────────────────────────
 type Mat = MaterialId;
 /** 20 ft container (6.1 × 2.6 × 2.5); `long` = 40 ft. */
-const container = (x: number, z: number, yaw: number, mat: Mat, long = false, baseY = 0) => {
-  const L = long ? 12.2 : 6.1;
-  add(block(x, z, [L, 2.6, 2.5], mat, baseY, { yaw }));
-  // Dark door end and corner posts: reads as a container at any distance.
+/** Paint colours for the container scan (its rust and grime are kept). */
+const PAINT: Partial<Record<Mat, number>> = {
+  containerRed: 0xb3342a,
+  containerBlue: 0x2f5f99,
+  containerRust: 0x9a4a2c,
+  containerGreen: 0x3c4651,
+};
+/**
+ * Shipping container: the scanned container (frame, doors, corrugated sides)
+ * painted `mat`, over an invisible collider. A 40 ft (`long`) container is two
+ * 20 ft units end to end so the corrugation keeps its proportions.
+ */
+const container = (x: number, z: number, yaw: number, mat: Mat, long = false, baseY = 0, L0 = 6.1) => {
+  const L = long ? L0 * 2 : L0;
+  add(hull([x, baseY + 1.3, z], [L, 2.6, 2.5], yaw));
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
-  const end = (L / 2 + 0.02) * (rnd() < 0.5 ? 1 : -1);
-  add(dress([x + end * c, baseY + 1.3, z - end * s], [0.05, 2.5, 2.4], "metalDark", false, yaw));
-  for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      const ox = sx * (L / 2 - 0.08),
-        oz = sz * 1.17;
-      add(dress([x + ox * c + oz * s, baseY + 1.3, z - ox * s + oz * c], [0.18, 2.62, 0.18], "metalDark", false, yaw));
-    }
+  const tint = PAINT[mat] ?? 0x7a7a7a;
+  for (const off of long ? [-L0 / 2, L0 / 2] : [0]) {
+    // Alternate which end the doors face.
+    const y = yaw + (rnd() < 0.5 ? 0 : Math.PI);
+    for (const model of [SCAN.containerFrame, SCAN.containerDoors, SCAN.containerSides])
+      scans.push({ model, pos: [x + off * c, baseY, z - off * s], size: [L0, 2.6, 2.5], yaw: y, tint });
+  }
 };
 /** 10 ft half container. */
-const halfBox = (x: number, z: number, yaw: number, mat: Mat) => add(block(x, z, [3.0, 2.6, 2.5], mat, 0, { yaw }));
+const halfBox = (x: number, z: number, yaw: number, mat: Mat) => container(x, z, yaw, mat, false, 0, 3.0);
 
 /**
- * Scanned wooden crate (0.53 × 0.46 × 1.16 m source, shown 2.1× = 1.1 × 0.97 × 2.4 m),
- * long axis along local Z. `k` scales it further; `y` stacks it on another crate.
+ * Wooden crate (Wooden Boxes by MaX3Dd): square or long, about 1.2 m tall.
+ * `k` scales it; `y` stacks it on another crate. The type alternates by position.
  */
-const CRATE: [number, number, number] = [0.529 * 2.1, 0.464 * 2.1, 1.162 * 2.1];
 const crate = (x: number, z: number, yaw: number, k = 1, y = 0) => {
-  const size: [number, number, number] = [CRATE[0] * k, CRATE[1] * k, CRATE[2] * k];
-  scans.push({ model: SCAN.crate, pos: [x, y, z], size, yaw });
-  add(hull([x, y + size[1] / 2, z], [size[0] * 0.96, size[1], size[2] * 0.97], yaw));
+  const long = Math.abs(Math.round(x * 3.7 + z * 1.3)) % 2 === 1;
+  const size: [number, number, number] = long ? [1.15 * k, 1.2 * k, 1.5 * k] : [1.2 * k, 1.25 * k, 1.15 * k];
+  scans.push({ model: long ? SCAN.crateLong : SCAN.crate, pos: [x, y, z], size, yaw });
+  add(hull([x, y + size[1] / 2, z], [size[0] * 0.97, size[1], size[2] * 0.97], yaw));
 };
 /** Height of a crate at scale `k` (for stacking). */
-const crateH = (k = 1) => CRATE[1] * k;
+const crateH = (k = 1) => 1.2 * k;
 /** Scanned 200 L drum: blue steel or red; collider is the standard drum cylinder. */
 const drums = (list: [number, number, "blue" | "red"][]) => {
   for (const [x, z, kind] of list) {
@@ -211,11 +237,12 @@ for (const side of [-1, 1]) {
   drums([[side * 27.6, side * 4.9, side < 0 ? "blue" : "red"]]);
 }
 
-// ── Centre: rock formation with crates and drums around it ────────────
-rock(SCAN.cliffB, 0.2, -0.3, [9.2, 4.8, 6.8], 0.42, 0.72);
-rock(SCAN.boulder, 3.1, 2.4, [3.6, 2.5, 5.6], -0.7, 0.7);
-rock(SCAN.boulder, -3.9, -2.6, [2.6, 1.0, 4.2], 0.9, 0.7);
-rock(SCAN.boulder, -2.6, 3.2, [2.4, 1.6, 3.4], 2.2, 0.68);
+// ── Centre: granite boulder pile with crates and drums around it ──────
+rock(SCAN.boulderA, 0.2, -0.2, [5.4, 4.1, 5.4], 0.6, 0.72);
+rock(SCAN.boulderB, 2.9, 2.1, [3.4, 2.1, 4.3], -0.7, 0.7);
+rock(SCAN.boulderA, -2.6, -1.9, [3.2, 2.4, 3.2], 1.9, 0.7);
+rock(SCAN.boulderB, -2.4, 2.9, [2.6, 1.6, 3.2], 2.2, 0.68);
+rock(SCAN.boulderA, 2.4, -2.9, [2.4, 1.8, 2.4], -1.2, 0.68);
 crate(-6.0, 4.0, 0.25);
 crate(6.2, -4.2, -0.3);
 crate(6.2, -4.2, 0.1, 0.85, crateH());
@@ -228,8 +255,8 @@ drums([
 
 // Mid-lane cover boulders (west/east of centre, mirrored).
 for (const side of [-1, 1]) {
-  rock(SCAN.boulder, side * 11, side * 1.5, [2.8, 1.25, 4.4], side * 0.4, 0.7);
-  rock(SCAN.boulder, side * 9.2, side * -6.2, [2.2, 1.4, 3.2], side * -1.2, 0.68);
+  rock(SCAN.boulderB, side * 11, side * 1.5, [2.6, 1.6, 3.3], side * 0.4, 0.7);
+  rock(SCAN.boulderA, side * 9.2, side * -6.2, [2.1, 1.6, 2.1], side * -1.2, 0.68);
 }
 
 // ── Spawn pads & ground marks ─────────────────────────────────────────

@@ -313,7 +313,7 @@ export const tailSteps = (kind: TailKind, indoor: boolean, sr: number, seed: num
 
 // ── Reload foley ─────────────────────────────────────────────────────
 
-export type FoleyId = "magRelease" | "magOut" | "magIn" | "boltRelease" | "pumpBack" | "pumpFwd" | "shellIn" | "boltUp" | "boltBack" | "boltFwd" | "boltDown" | "slideRelease";
+export type FoleyId = "magRelease" | "magOut" | "magIn" | "boltRelease" | "pumpBack" | "pumpFwd" | "shellIn" | "boltUp" | "boltBack" | "boltFwd" | "boltDown" | "slideRelease" | "chargeBack" | "chargeFwd" | "handle";
 
 const FOLEY: Record<FoleyId, (sr: number, r: Rng) => Float32Array> = {
   magRelease: (sr, r) => {
@@ -367,10 +367,17 @@ const FOLEY: Record<FoleyId, (sr: number, r: Rng) => Float32Array> = {
     return o;
   },
   shellIn: (sr, r) => {
-    const o = new Float32Array(len(sr, 0.12));
-    mix(o, thump(sr, 0.06, 240, 130, 0.018), 0, 0.5, sr);
-    mix(o, modes(sr, 0.08, [[1900, 0.015, 1], [3100, 0.01, 0.6]], r), 0.003, 0.3, sr);
-    return o;
+    // Hull pushed past the loading gate: plastic scuff, the brass rim clicking over the
+    // shell latch, then the thumb driving it home against the magazine spring.
+    const o = new Float32Array(len(sr, 0.16));
+    const sc = noise(len(sr, 0.04), r);
+    biquad(sc, "bp", 2600, 1.2, sr);
+    mix(o, env(sc, 0.012, 0.01, sr), 0, 0.22, sr);
+    mix(o, modes(sr, 0.05, [[3900, 0.005, 1], [5600, 0.004, 0.6], [2450, 0.006, 0.4]], r), 0.026, 0.3, sr);
+    mix(o, burst(sr, r, 0.006, 0.001, { hp: 2500 }), 0.026, 0.25, sr);
+    mix(o, thump(sr, 0.07, 250, 125, 0.018), 0.04, 0.55, sr);
+    mix(o, modes(sr, 0.1, [[1900, 0.016, 1], [3100, 0.011, 0.6], [880, 0.025, 0.4]], r), 0.041, 0.3, sr);
+    return softclip(o, 1.2);
   },
   boltUp: (sr, r) => modes(sr, 0.06, [[2900, 0.008, 1], [4300, 0.006, 0.6]], r),
   boltBack: (sr, r) => {
@@ -395,7 +402,191 @@ const FOLEY: Record<FoleyId, (sr: number, r: Rng) => Float32Array> = {
     mix(o, burst(sr, r, 0.008, 0.0015, { hp: 3000 }), 0, 0.4, sr);
     return o;
   },
+  /** Charging handle pulled to the rear: spring-loaded slide, then the stop. */
+  chargeBack: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.2));
+    const sl = noise(len(sr, 0.09), r);
+    biquad(sl, "bp", 1900, 1.5, sr);
+    mix(o, env(sl, 0.025, 0.03, sr), 0, 0.3, sr);
+    mix(o, modes(sr, 0.12, [[1620, 0.02, 1], [2710, 0.014, 0.7], [4380, 0.008, 0.4]], r), 0.055, 0.55, sr);
+    mix(o, burst(sr, r, 0.01, 0.0018, { hp: 1800 }), 0.055, 0.45, sr);
+    mix(o, thump(sr, 0.06, 200, 115, 0.016), 0.055, 0.4, sr);
+    return softclip(o, 1.2);
+  },
+  /** Bolt slamming home under spring power: the loudest beat of a reload. */
+  chargeFwd: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.32));
+    mix(o, burst(sr, r, 0.02, 0.004, { hp: 1100 }), 0, 1, sr);
+    mix(o, thump(sr, 0.07, 215, 95, 0.018), 0, 0.85, sr);
+    mix(o, modes(sr, 0.2, [[1180, 0.034, 1], [2230, 0.026, 0.8], [3570, 0.016, 0.6], [5210, 0.01, 0.4]], r), 0, 0.42, sr);
+    mix(o, modes(sr, 0.3, [[640, 0.07, 1], [1290, 0.045, 0.3]], r), 0.002, 0.12, sr);
+    return softclip(o, 1.4);
+  },
+  /** Hand to the pouch: cloth and webbing rustle. */
+  handle: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.3));
+    for (let k = 0; k < 2; k++) {
+      const c = noise(len(sr, 0.16), r);
+      biquad(c, "bp", 1100 + r() * 700, 0.9, sr);
+      mix(o, env(c, 0.035, 0.04, sr), k * 0.09 + r() * 0.02, 0.22, sr);
+    }
+    mix(o, modes(sr, 0.06, [[2400, 0.006, 1], [3900, 0.004, 0.5]], r), 0.13, 0.08, sr); // buckle tick
+    return o;
+  },
 };
 
 export const FOLEY_IDS = Object.keys(FOLEY) as FoleyId[];
+/** Seconds from the start of each synthesized part to its main transient (the beat it is timed to). */
+export const FOLEY_HIT: Record<FoleyId, number> = {
+  magRelease: 0,
+  magOut: 0.12,
+  magIn: 0.06,
+  boltRelease: 0.03,
+  pumpBack: 0.07,
+  pumpFwd: 0.05,
+  shellIn: 0.04,
+  boltUp: 0,
+  boltBack: 0.06,
+  boltFwd: 0.04,
+  boltDown: 0,
+  slideRelease: 0,
+  chargeBack: 0.055,
+  chargeFwd: 0,
+  handle: 0,
+};
 export const renderFoley = (id: FoleyId, sr: number, seed: number) => peakTo([FOLEY[id](sr, rng(seed))], 0.8);
+
+// ── Damage feedback and bullet impacts ───────────────────────────────
+
+/**
+ * Hit confirmation, taking damage, kill confirm and bullet impacts, rendered once
+ * into buffers (one buffer source per event in a fight instead of 4-8 nodes).
+ */
+export type FxId = "hitBody" | "hitHead" | "kill" | "hurt" | "flesh" | "concrete" | "metal" | "ricochet" | "polymer";
+/** Takes per sound, so repeated hits never sound like a loop. */
+export const FX_TAKES: Record<FxId, number> = { hitBody: 3, hitHead: 2, kill: 1, hurt: 3, flesh: 3, concrete: 3, metal: 3, ricochet: 2, polymer: 2 };
+
+/** Debris patter: sparse grains whose rate and level fall off exponentially. */
+const grit = (sr: number, r: Rng, dur: number, count: number, decay: number, hp: number) => {
+  const o = new Float32Array(len(sr, dur));
+  for (let k = 0; k < count; k++) {
+    const t = -Math.log(1 - r() * 0.985) * decay;
+    if (t > dur - 0.006) continue;
+    mix(o, burst(sr, r, 0.005, 0.0005 + r() * 0.0009, { hp, lp: hp * 4 }), t, Math.exp(-t / (decay * 1.6)) * (0.35 + r() * 0.65), sr);
+  }
+  return o;
+};
+
+/** Sharp dry tick: the sound of a round striking (the shooter's confirmation). */
+const tick = (sr: number, r: Rng, s: number) => {
+  const o = new Float32Array(len(sr, 0.03));
+  mix(o, modes(sr, 0.03, [[3350 * s, 0.0028, 1], [5080 * s, 0.0022, 0.6], [2210 * s, 0.0035, 0.45]], r), 0, 0.55, sr);
+  mix(o, burst(sr, r, 0.006, 0.0007, { hp: 2600 }), 0, 0.45, sr);
+  return o;
+};
+
+/** Pitch sweep (exponential) with a rise-then-decay envelope: a ricochet whine. */
+const whine = (sr: number, r: Rng, dur: number, f0: number, f1: number) => {
+  const o = new Float32Array(len(sr, dur));
+  const n = o.length;
+  const step = Math.pow(f1 / f0, 1 / n);
+  const vib = 7 + r() * 6;
+  let ph = 0,
+    f = f0;
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    ph += (TAU * f * (1 + 0.012 * Math.sin((TAU * vib * i) / sr))) / sr;
+    o[i] = Math.sin(ph) * Math.min(1, u * 14) * Math.pow(1 - u, 1.6);
+    f *= step;
+  }
+  return o;
+};
+
+const FX: Record<FxId, (sr: number, r: Rng, v: number) => Float32Array> = {
+  hitBody: (sr, r, v) => {
+    const s = [1, 1.05, 0.96][v % 3];
+    const o = new Float32Array(len(sr, 0.13));
+    mix(o, tick(sr, r, s), 0, 1, sr);
+    mix(o, thump(sr, 0.09, 230 * s, 95, 0.017), 0.002, 0.62, sr); // flesh thud under the tick
+    mix(o, burst(sr, r, 0.05, 0.007, { bp: 950 * s, q: 1.1, att: 0.0008 }), 0.001, 0.55, sr); // slap
+    return softclip(o, 1.5);
+  },
+  hitHead: (sr, r, v) => {
+    const s = v ? 1.04 : 1;
+    const o = new Float32Array(len(sr, 0.42));
+    // Helmet ping: inharmonic steel shell modes, ringing well past the tick.
+    mix(o, modes(sr, 0.42, [[2960 * s, 0.055, 1], [4630 * s, 0.038, 0.7], [6870 * s, 0.024, 0.45], [8410 * s, 0.015, 0.3]], r), 0.0015, 0.38, sr);
+    mix(o, tick(sr, r, 1.12 * s), 0, 1.1, sr);
+    mix(o, burst(sr, r, 0.035, 0.006, { bp: 1800, q: 0.9 }), 0, 0.55, sr); // crunch
+    mix(o, grit(sr, r, 0.07, 10, 0.012, 2600), 0.002, 0.35, sr);
+    mix(o, thump(sr, 0.08, 260, 115, 0.015), 0.001, 0.45, sr);
+    return softclip(o, 1.4);
+  },
+  kill: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.6));
+    mix(o, thump(sr, 0.3, 135, 40, 0.065), 0, 1, sr); // weight of the body going down
+    mix(o, burst(sr, r, 0.12, 0.028, { lp: 750, hp: 60 }), 0, 0.6, sr);
+    mix(o, tick(sr, r, 0.9), 0, 0.9, sr);
+    // Two muted, slightly detuned rings a fifth apart: unmistakable, not a jingle.
+    mix(o, modes(sr, 0.45, [[1318, 0.085, 1], [1976, 0.06, 0.55], [2637, 0.04, 0.3]], r), 0.035, 0.2, sr);
+    mix(o, modes(sr, 0.5, [[1760, 0.1, 1], [2640, 0.07, 0.45]], r), 0.105, 0.17, sr);
+    return softclip(o, 1.3);
+  },
+  hurt: (sr, r, v) => {
+    const n = [1, 0.92, 1.08][v % 3];
+    const o = new Float32Array(len(sr, 0.32));
+    // Round into your own body armour: chest punch, impact body, the slap and a short ear thump.
+    mix(o, thump(sr, 0.24, 118 * n, 36, 0.048), 0, 1, sr);
+    mix(o, burst(sr, r, 0.1, 0.014, { hp: 110, lp: 1150 * n, att: 0.0008 }), 0, 0.8, sr);
+    mix(o, burst(sr, r, 0.03, 0.0045, { bp: 720 * n, q: 1.4 }), 0.0005, 0.6, sr);
+    mix(o, burst(sr, r, 0.008, 0.0012, { hp: 1800, lp: 5000 }), 0, 0.3, sr);
+    const ear = noise(len(sr, 0.3), r);
+    glideLp(ear, 900, 120, sr);
+    mix(o, env(ear, 0.01, 0.07, sr), 0.004, 1.4, sr);
+    return softclip(o, 2);
+  },
+  flesh: (sr, r, v) => {
+    const n = [1, 0.9, 1.1][v % 3];
+    const o = new Float32Array(len(sr, 0.22));
+    mix(o, burst(sr, r, 0.005, 0.0007, { hp: 1900 }), 0, 0.4, sr); // the round's snap
+    mix(o, thump(sr, 0.1, 165 * n, 68, 0.02), 0, 0.75, sr);
+    mix(o, burst(sr, r, 0.07, 0.013, { bp: 460 * n, q: 0.9, att: 0.001 }), 0, 0.9, sr); // wet thud
+    const sq = noise(len(sr, 0.08), r);
+    glideLp(sq, 2800 * n, 420, sr);
+    mix(o, env(sq, 0.002, 0.018, sr), 0.004, 0.55, sr); // squelch
+    return softclip(o, 1.6);
+  },
+  concrete: (sr, r, v) => {
+    const o = new Float32Array(len(sr, 0.42));
+    mix(o, burst(sr, r, 0.005, 0.0005, { hp: 3200 }), 0, 1, sr); // strike
+    mix(o, burst(sr, r, 0.06, 0.008, { bp: 1300 + v * 220, q: 0.8 }), 0, 0.65, sr); // chip
+    mix(o, thump(sr, 0.06, 190, 80, 0.012), 0, 0.4, sr);
+    mix(o, grit(sr, r, 0.4, 22, 0.065, 2000 + v * 300), 0.004, 0.55, sr); // falling debris
+    return softclip(o, 1.4);
+  },
+  metal: (sr, r) => {
+    const f = 2100 + r() * 1600;
+    const o = new Float32Array(len(sr, 0.5));
+    mix(o, burst(sr, r, 0.005, 0.0005, { hp: 3500 }), 0, 0.9, sr);
+    mix(o, modes(sr, 0.5, [[f, 0.045, 1], [f * 1.53, 0.032, 0.7], [f * 2.21, 0.02, 0.5], [f * 0.57, 0.07, 0.45], [f * 3.07, 0.012, 0.3]], r), 0, 0.5, sr);
+    mix(o, burst(sr, r, 0.03, 0.005, { hp: 2800 }), 0.001, 0.35, sr);
+    return softclip(o, 1.3);
+  },
+  ricochet: (sr, r, v) => {
+    const o = new Float32Array(len(sr, 0.65));
+    mix(o, burst(sr, r, 0.005, 0.0005, { hp: 3500 }), 0, 0.8, sr);
+    mix(o, modes(sr, 0.2, [[2700, 0.03, 1], [4100, 0.02, 0.6]], r), 0, 0.3, sr);
+    mix(o, whine(sr, r, 0.5, v ? 4300 : 3600, v ? 1500 : 1200), 0.012, 0.3, sr);
+    return o;
+  },
+  polymer: (sr, r, v) => {
+    const o = new Float32Array(len(sr, 0.16));
+    mix(o, burst(sr, r, 0.005, 0.0006, { hp: 2400 }), 0, 0.45, sr);
+    mix(o, thump(sr, 0.07, 330 + v * 40, 160, 0.015), 0, 0.75, sr); // hollow thock
+    mix(o, burst(sr, r, 0.05, 0.011, { bp: 820, q: 1.6 }), 0, 0.6, sr);
+    return softclip(o, 1.3);
+  },
+};
+
+export const FX_IDS = Object.keys(FX) as FxId[];
+export const renderFx = (id: FxId, sr: number, seed: number, v: number) => peakTo([FX[id](sr, rng(seed), v)], 0.85);

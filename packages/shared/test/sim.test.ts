@@ -17,6 +17,7 @@ import {
   type GameEvent,
   type InputCommand,
   type SimPlayer,
+  type WeaponId,
 } from "../src";
 
 beforeAll(async () => {
@@ -25,7 +26,7 @@ beforeAll(async () => {
 
 const newWorld = () => new GameWorld({ ...DEFAULT_MATCH, timeLimit: 0, killLimit: 999 }, 42);
 
-const addHuman = (w: GameWorld, id: string, primary: "vanta" | "breaker" | "lance" = "vanta") =>
+const addHuman = (w: GameWorld, id: string, primary: WeaponId = "vanta") =>
   w.addPlayer({ id, name: id, isBot: false, loadout: { primary, secondary: "sting" }, color: PLAYER_COLORS[0] });
 
 /** Teleport helper (feet position) that also resets kinematic state. */
@@ -156,7 +157,7 @@ describe("movement", () => {
 });
 
 describe("combat", () => {
-  const duel = (shooterWeapon: "vanta" | "breaker" | "lance" = "vanta") => {
+  const duel = (shooterWeapon: WeaponId = "vanta") => {
     const w = newWorld();
     const a = addHuman(w, "a", shooterWeapon);
     const b = addHuman(w, "b");
@@ -449,5 +450,186 @@ describe("running smoothness", () => {
       }
     }
     expect(spurious).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("shotguns", () => {
+  const T = (s: number) => Math.round(s * TICK_RATE);
+  const shots = (ev: GameEvent[]) => ev.filter((e) => e.type === "shot").length;
+  /** One shooter on open floor, aiming at the sky (no targets). */
+  const range = (weapon: WeaponId) => {
+    const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 999 }, 42);
+    const a = addHuman(w, "a", weapon);
+    place(a, -14, 0.05, 24, 0);
+    run(w, 40, () => ({}));
+    a.drawTimer = 0;
+    return { w, a };
+  };
+  /** Click (one-tick press) every `period` ticks; returns shot ticks until the first reload. */
+  const spam = (w: GameWorld, period: number, ticks: number) => {
+    const shotTicks: number[] = [];
+    let reloadAt = -1;
+    for (let t = 0; t < ticks; t++) {
+      const ev = run(w, 1, () => ({ a: { buttons: t % period === 0 ? Btn.Fire : 0, yaw: Math.PI, pitch: 0.5 } }));
+      if (reloadAt < 0 && ev.some((e) => e.type === "shot")) shotTicks.push(t);
+      if (reloadAt < 0 && ev.some((e) => e.type === "reload")) reloadAt = t;
+    }
+    return { shotTicks, reloadAt };
+  };
+
+  it("every weapon fires exactly magSize rounds per magazine, however fast you click", () => {
+    for (const id of ["breaker", "ravager", "vanta", "lance"] as WeaponId[]) {
+      for (const period of [5, 13, 30]) {
+        const { w, a } = range(id);
+        const semi = WEAPONS[id].fireModes.indexOf("semi");
+        a.weapons[0].mode = semi;
+        const ticks = WEAPONS[id].magSize * (T(WEAPONS[id].fireInterval) + period) + 30;
+        const { shotTicks, reloadAt } = spam(w, period, ticks);
+        expect(shotTicks.length, `${id} clicking every ${period} ticks`).toBe(WEAPONS[id].magSize);
+        expect(reloadAt, `${id} auto-reloads when empty`).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it("a pull made during the pump cycle is buffered, not dropped", () => {
+    const cycle = T(WEAPONS.breaker.fireInterval);
+    // Clicking every 0.25 s used to fire only one click in four (each early click was lost).
+    const { w } = range("breaker");
+    const { shotTicks } = spam(w, 15, cycle * 6);
+    const gaps = shotTicks.slice(1).map((t, i) => t - shotTicks[i]);
+    expect(gaps.length).toBeGreaterThanOrEqual(4);
+    for (const g of gaps) expect(g).toBeLessThan(cycle + 15);
+    // A pull 5 ticks before the cycle ends fires on the first ready tick.
+    const { w: w2 } = range("breaker");
+    expect(shots(run(w2, 1, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.5 } })))).toBe(1);
+    run(w2, cycle - 6, () => ({}));
+    let firedAt = -1;
+    for (let t = 0; t < 20; t++) {
+      const ev = run(w2, 1, () => ({ a: { buttons: t === 0 ? Btn.Fire : 0, yaw: Math.PI, pitch: 0.5 } }));
+      if (shots(ev) && firedAt < 0) firedAt = t;
+    }
+    expect(firedAt).toBe(5);
+    // A pull far too early (well before the buffer window) is still ignored.
+    const { w: w3 } = range("breaker");
+    run(w3, 1, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.5 } }));
+    const early = run(w3, cycle + 10, (t) => ({ a: { buttons: t === 5 ? Btn.Fire : 0, yaw: Math.PI, pitch: 0.5 } }));
+    expect(shots(early)).toBe(0);
+  });
+
+  it("the Breaker reloads shell by shell and the trigger interrupts the reload", () => {
+    const sr = WEAPONS.breaker.shellReload!;
+    expect(sr).toBeDefined();
+    const mag = WEAPONS.breaker.magSize;
+    const { w, a } = range("breaker");
+    const rt = a.weapons[0];
+    rt.ammo = 2;
+    // Full reload from 2/7: one shell per step, then ready.
+    const ev = run(w, 1, () => ({ a: { buttons: Btn.Reload } }));
+    expect(ev.find((e) => e.type === "reload")).toMatchObject({ shells: mag - 2 });
+    const load = run(w, T(sr.start) + (mag - 2) * T(sr.perShell) + 2, () => ({}));
+    expect(load.filter((e) => e.type === "shell").length).toBe(mag - 2);
+    expect(rt.ammo).toBe(mag);
+    expect(a.reloadTimer).toBe(-1);
+    expect(load.some((e) => e.type === "reloadend" && !e.interrupted)).toBe(true);
+
+    // Interrupt: down to 1, reload, let two shells in, then pull the trigger once.
+    run(w, T(sr.end) + 2, () => ({}));
+    rt.ammo = 1;
+    run(w, 1, () => ({ a: { buttons: Btn.Reload } }));
+    run(w, T(sr.start) + 2 * T(sr.perShell) + 1, () => ({}));
+    expect(rt.ammo).toBe(3);
+    expect(a.reloadTimer).toBeGreaterThan(0);
+    let shotAt = -1;
+    let ended: GameEvent | undefined;
+    for (let t = 0; t < T(sr.interrupt) + 10; t++) {
+      const e = run(w, 1, () => ({ a: { buttons: t === 0 ? Btn.Fire : 0, yaw: Math.PI, pitch: 0.5 } }));
+      ended ??= e.find((x) => x.type === "reloadend");
+      if (shots(e) && shotAt < 0) shotAt = t;
+    }
+    expect(ended).toMatchObject({ interrupted: true });
+    // The single pull both stops the reload and fires once the gun is back up.
+    expect(shotAt).toBe(T(sr.interrupt));
+    expect(rt.ammo).toBe(2);
+    expect(a.reloadTimer).toBe(-1);
+
+    // Reload pressed right after a shot, then a pull while the pump is still cycling:
+    // the pull is held until the gun is ready, so the reload is not cut for nothing.
+    run(w, 60, () => ({}));
+    rt.ammo = 4;
+    const cycle = T(WEAPONS.breaker.fireInterval);
+    expect(shots(run(w, 1, () => ({ a: { buttons: Btn.Fire, yaw: Math.PI, pitch: 0.5 } })))).toBe(1);
+    run(w, 1, () => ({ a: { buttons: Btn.Reload } }));
+    let pumpShot = -1;
+    for (let t = 0; t < cycle; t++) {
+      const e = run(w, 1, () => ({ a: { buttons: t === 2 ? Btn.Fire : 0, yaw: Math.PI, pitch: 0.5 } }));
+      if (shots(e) && pumpShot < 0) pumpShot = t;
+    }
+    // Shot on tick S, reload on S+1, loop tick 0 is S+2: the pump finishes on S+cycle.
+    expect(pumpShot).toBe(cycle - 2);
+    expect(rt.ammo).toBe(2);
+
+    // Pulling the trigger with an empty tube does not cancel the reload.
+    run(w, 60, () => ({}));
+    rt.ammo = 0;
+    run(w, 1, () => ({ a: { buttons: Btn.Reload } }));
+    const dry = run(w, 5, (t) => ({ a: { buttons: t % 2 === 0 ? Btn.Fire : 0 } }));
+    expect(dry.some((e) => e.type === "reloadend" || e.type === "shot")).toBe(false);
+    expect(a.reloadTimer).toBeGreaterThan(0);
+  });
+
+  it("pellets follow a fixed pattern (one slot per pellet, inside the cone)", () => {
+    for (const id of ["breaker", "ravager"] as WeaponId[]) {
+      const def = WEAPONS[id];
+      expect(def.pelletPattern?.length, id).toBe(def.pellets);
+      for (const [x, y] of def.pelletPattern!) expect(Math.hypot(x, y)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  /** Damage of one shot aimed at the chest from distance d, over several pattern rotations. */
+  const shotDamage = (weapon: WeaponId, d: number, ads: boolean, samples = 6) => {
+    let total = 0,
+      max = 0;
+    for (let k = 0; k < samples; k++) {
+      const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 999 }, 42);
+      const a = addHuman(w, "a", weapon);
+      const b = addHuman(w, "b");
+      // A clear 24 m lane on KILN's west yard.
+      place(a, -14, 0.05, 24, 0);
+      place(b, -14, 0.05, 24 - d, 0);
+      a.shotIndex = k * 7;
+      run(w, 40, () => ({ a: { buttons: ads ? Btn.Ads : 0 } }));
+      a.protectedFor = b.protectedFor = 0;
+      a.drawTimer = 0;
+      const pitch = Math.atan2(1.0 - PLAYER.standEye, d);
+      const ev = run(w, 1, () => ({ a: { buttons: Btn.Fire | (ads ? Btn.Ads : 0), yaw: 0, pitch } }));
+      let s = 0;
+      for (const e of ev) if (e.type === "damage") s += e.amount;
+      total += s;
+      max = Math.max(max, s);
+    }
+    return { avg: total / samples, max };
+  };
+
+  it("damage per shot at 2 m / 8 m / 20 m: strong up close, sharp falloff, no long one-shots", { timeout: 60000 }, () => {
+    const hp = PLAYER.maxHealth;
+    // Breaker: one-shot point blank, never past ~5 m, two shots at 8 m, a poke at 20 m.
+    expect(shotDamage("breaker", 2, false).avg).toBeGreaterThanOrEqual(hp);
+    for (const ads of [false, true]) {
+      expect(shotDamage("breaker", 5, ads).max, `breaker 5 m ads=${ads}`).toBeLessThan(hp);
+      const mid = shotDamage("breaker", 8, ads);
+      expect(mid.max, `breaker 8 m ads=${ads}`).toBeLessThan(hp);
+      expect(mid.avg * 2, `breaker 8 m ads=${ads} two-shot`).toBeGreaterThanOrEqual(hp);
+      expect(shotDamage("breaker", 20, ads).max, `breaker 20 m ads=${ads}`).toBeLessThan(15);
+    }
+    // Ravager: weaker per shot (never a one-shot) but three times the rate.
+    const rav2 = shotDamage("ravager", 2, false);
+    expect(rav2.max).toBeLessThan(hp);
+    expect(rav2.avg * 2).toBeGreaterThanOrEqual(hp);
+    expect(shotDamage("ravager", 8, false).avg).toBeLessThan(shotDamage("breaker", 8, false).avg);
+    expect(shotDamage("ravager", 20, false).max).toBeLessThan(10);
+    expect(WEAPONS.ravager.fireInterval).toBeLessThan(WEAPONS.breaker.fireInterval / 2);
+    // The rifle's damage is flat across all of these ranges.
+    expect(shotDamage("vanta", 2, false, 1).avg).toBe(WEAPONS.vanta.damage);
+    expect(shotDamage("vanta", 20, false, 1).avg).toBe(WEAPONS.vanta.damage);
   });
 });

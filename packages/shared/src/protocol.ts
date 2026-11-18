@@ -150,7 +150,12 @@ export type GameEvent =
   | { type: "kill"; killer: string; victim: string; weapon: WeaponId; headshot: boolean; streak: number }
   | { type: "assist"; player: string; victim: string }
   | { type: "spawn"; player: string; pos: Vec3; yaw: number }
-  | { type: "reload"; player: string; weapon: WeaponId }
+  /** Reload started. `shells`: rounds a shell-by-shell reload will load if not interrupted. */
+  | { type: "reload"; player: string; weapon: WeaponId; shells?: number }
+  /** Shell-by-shell reload: one shell went into the tube (`ammo` = rounds now loaded). */
+  | { type: "shell"; player: string; weapon: WeaponId; ammo: number }
+  /** Shell-by-shell reload ended: `interrupted` when the trigger cut it short. */
+  | { type: "reloadend"; player: string; weapon: WeaponId; interrupted: boolean }
   | { type: "dryfire"; player: string }
   | { type: "firemode"; player: string; weapon: WeaponId; mode: FireMode }
   | { type: "jump"; player: string }

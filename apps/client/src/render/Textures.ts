@@ -162,6 +162,10 @@ export const PHOTO_SETS = [
   "scan_3",
   "scan_4",
   "scan_5",
+  "scan_6",
+  "scan_7",
+  "scan_8",
+  "scan_9",
 ] as const;
 export type PhotoId = (typeof PHOTO_SETS)[number];
 
@@ -228,6 +232,8 @@ export class TextureLibrary {
       PHOTO_SETS.map(async (id) => {
         try {
           const [map, normalMap, roughnessMap] = await Promise.all([load(`${base}${id}_diff.jpg`, true), load(`${base}${id}_nor.jpg`, false), load(`${base}${id}_rough.jpg`, false)]);
+          // Scanned models use glTF UVs (origin top-left): no vertical flip.
+          if (id.startsWith("scan_")) for (const t of [map, normalMap, roughnessMap]) t.flipY = false;
           // Scanned models keep their photo colour and normal map in both styles:
           // their simplified meshes rely on it for surface detail.
           if (TextureLibrary.painted && id.startsWith("scan_")) {

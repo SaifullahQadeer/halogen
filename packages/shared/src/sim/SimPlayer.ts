@@ -55,6 +55,12 @@ export class SimPlayer {
   sprayIndex = 0;
   /** Seconds since the last round. */
   sinceShot = 10;
+  /**
+   * Buffered trigger pull (seconds left): a semi/burst pull made just before
+   * the weapon is ready (pump cycle, reload end) fires as soon as it is,
+   * instead of being dropped.
+   */
+  fireBuffer = 0;
   // Input edge detection
   prevButtons = 0;
   lastInput: InputCommand = emptyInput();

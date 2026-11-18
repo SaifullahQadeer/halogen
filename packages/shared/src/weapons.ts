@@ -25,7 +25,21 @@ export interface WeaponDef {
   minDamageScale: number;
   range: number;
   magSize: number;
+  /** Full reload (seconds). For shell-fed weapons: the typical empty-to-full time (animation/UI hint). */
   reloadTime: number;
+  /**
+   * Tube-fed weapons load one shell at a time (whole ticks): `start` lifts the
+   * gun, then one shell every `perShell`; `end` brings it back up after the
+   * last shell. Pulling the trigger with a shell loaded stops the reload and
+   * fires `interrupt` seconds later.
+   */
+  shellReload?: { start: number; perShell: number; end: number; interrupt: number };
+  /**
+   * Fixed pellet layout in units of the spread-cone radius ([x, y], |p| ≤ 1),
+   * one entry per pellet. The whole pattern is rotated per shot with a small
+   * jitter, so spread is consistent instead of random clumps and gaps.
+   */
+  pelletPattern?: readonly (readonly [number, number])[];
   drawTime: number;
   adsTime: number;
   /** Camera FOV multiplier at full ADS. */
@@ -68,6 +82,12 @@ export interface WeaponDef {
 const deg = Math.PI / 180;
 /** Duration of `n` simulation ticks. */
 const ticks = (n: number) => n * TICK_DT;
+/** `n` points evenly spaced on a ring of radius `r` (cone units), starting at `phase` radians. */
+const ring = (n: number, r: number, phase = 0): [number, number][] =>
+  Array.from({ length: n }, (_, i) => {
+    const a = phase + (i / n) * Math.PI * 2;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  });
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   vanta: {
@@ -111,25 +131,30 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     slot: 0,
     automatic: false,
     fireModes: ["semi"],
-    burst: { count: 1, interval: ticks(50), delay: ticks(50) },
-    fireInterval: ticks(50),
-    damage: 13,
-    headMultiplier: 1.5,
+    burst: { count: 1, interval: ticks(45), delay: ticks(45) },
+    fireInterval: ticks(45), // pump cycle, 80 rpm
+    // 9 × 12 = 108 point blank: a one-shot kill only when every pellet lands
+    // (≈ 4 m), two shots out to ~9 m, a poke beyond that.
+    damage: 12,
+    headMultiplier: 1.25,
     pellets: 9,
-    falloffStart: 7,
-    falloffEnd: 22,
-    minDamageScale: 0.2,
+    falloffStart: 3.5,
+    falloffEnd: 16,
+    minDamageScale: 0.12,
     range: 60,
-    magSize: 6,
-    reloadTime: 2.4,
+    magSize: 7,
+    reloadTime: ticks(21) + 7 * ticks(27) + ticks(18),
+    shellReload: { start: ticks(21), perShell: ticks(27), end: ticks(18), interrupt: ticks(12) },
+    // Centre slug, a tight inner cross and a wider outer square.
+    pelletPattern: [[0, 0], ...ring(4, 0.42), ...ring(4, 0.9, Math.PI / 4)],
     drawTime: 0.5,
     adsTime: 0.2,
     adsFovScale: 0.88,
     scoped: false,
     moveSpeedScale: 0.98,
-    spread: { hip: 5.2 * deg, ads: 3.8 * deg, move: 0.6 * deg, air: 1.2 * deg, perShot: 0, max: 6.5 * deg, recovery: 20 * deg, firstShot: 1 },
+    spread: { hip: 4.6 * deg, ads: 3.5 * deg, move: 0.6 * deg, air: 1.2 * deg, perShot: 0, max: 6 * deg, recovery: 20 * deg, firstShot: 1 },
     recoil: { pitch: 3.0 * deg, yaw: 0.6 * deg, recovery: 6, max: 8 * deg, pattern: [0.4, -0.3, 0.25, -0.35], sustain: 1 },
-    stats: { damage: 0.95, rate: 0.2, range: 0.22, control: 0.45, mobility: 0.8 },
+    stats: { damage: 0.82, rate: 0.22, range: 0.22, control: 0.5, mobility: 0.8 },
   },
   lance: {
     id: "lance",
@@ -194,23 +219,25 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     fireModes: ["semi"],
     burst: { count: 1, interval: ticks(15), delay: ticks(15) },
     fireInterval: ticks(15), // semi-auto, box-fed
-    damage: 11,
-    headMultiplier: 1.5,
+    // 8 × 8 = 64 per shot: two shots up close, but each one hits far softer than the Breaker.
+    damage: 8,
+    headMultiplier: 1.25,
     pellets: 8,
-    falloffStart: 6,
-    falloffEnd: 18,
-    minDamageScale: 0.2,
+    falloffStart: 4,
+    falloffEnd: 14,
+    minDamageScale: 0.15,
     range: 50,
     magSize: 8,
     reloadTime: 2.6,
+    pelletPattern: [...ring(3, 0.38, Math.PI / 2), ...ring(5, 0.86, -Math.PI / 2)],
     drawTime: 0.5,
     adsTime: 0.2,
     adsFovScale: 0.88,
     scoped: false,
     moveSpeedScale: 0.97,
-    spread: { hip: 4.4 * deg, ads: 3.2 * deg, move: 0.5 * deg, air: 1.2 * deg, perShot: 0.25 * deg, max: 5.6 * deg, recovery: 16 * deg, firstShot: 1 },
+    spread: { hip: 4.0 * deg, ads: 3.0 * deg, move: 0.5 * deg, air: 1.2 * deg, perShot: 0.25 * deg, max: 5.2 * deg, recovery: 16 * deg, firstShot: 1 },
     recoil: { pitch: 2.0 * deg, yaw: 0.45 * deg, recovery: 7, max: 7 * deg, pattern: [0.3, -0.4, 0.35, -0.25], sustain: 0.8 },
-    stats: { damage: 0.8, rate: 0.45, range: 0.18, control: 0.58, mobility: 0.78 },
+    stats: { damage: 0.62, rate: 0.45, range: 0.18, control: 0.58, mobility: 0.78 },
   },
 };
 

@@ -44,12 +44,22 @@ export class ScanLibrary {
   }
 }
 
-/** One instanced mesh per scanned model used by the map (visual only; colliders live in `map.boxes`). */
+/**
+ * Instanced meshes for the map's scanned models (visual only; colliders live in
+ * `map.boxes`). Grouped by model and shadow casting; the scenery ring around
+ * the arena is also split into sixth-of-a-turn sectors, so each group has a
+ * tight bounding sphere and the frustum culls the part behind the camera.
+ */
 export const buildScans = (map: MapDef, mats: MaterialLibrary): THREE.InstancedMesh[] => {
-  const byModel = new Map<number, NonNullable<MapDef["scans"]>>();
+  const groups = new Map<string, { model: number; shadow: boolean; tint?: number; list: NonNullable<MapDef["scans"]> }>();
   for (const r of map.scans ?? []) {
-    if (!byModel.has(r.model)) byModel.set(r.model, []);
-    byModel.get(r.model)!.push(r);
+    const shadow = r.shadow !== false;
+    // Only the non-shadowing scenery ring is split (arena props stay one draw per model).
+    const ring = !shadow && Math.hypot(r.pos[0], r.pos[2]) > 20;
+    const sector = ring ? Math.floor(((Math.atan2(r.pos[2], r.pos[0]) + Math.PI) / (Math.PI * 2)) * 6) % 6 : -1;
+    const key = `${r.model}|${shadow}|${sector}|${r.tint ?? ""}`;
+    if (!groups.has(key)) groups.set(key, { model: r.model, shadow, tint: r.tint, list: [] });
+    groups.get(key)!.list.push(r);
   }
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -57,9 +67,9 @@ export const buildScans = (map: MapDef, mats: MaterialLibrary): THREE.InstancedM
   const pos = new THREE.Vector3();
   const scale = new THREE.Vector3();
   const out: THREE.InstancedMesh[] = [];
-  for (const [model, list] of byModel) {
+  for (const { model, shadow, tint, list } of groups.values()) {
     // The library keeps the source geometry; each map gets its own copy to dispose.
-    const mesh = new THREE.InstancedMesh(ScanLibrary.geometry(model).clone(), mats.scan(model).material, list.length);
+    const mesh = new THREE.InstancedMesh(ScanLibrary.geometry(model).clone(), mats.scan(model, tint).material, list.length);
     list.forEach((r, i) => {
       q.setFromAxisAngle(up, r.yaw);
       m4.compose(pos.set(r.pos[0], r.pos[1], r.pos[2]), q, scale.set(r.size[0], r.size[1], r.size[2]));
@@ -67,7 +77,7 @@ export const buildScans = (map: MapDef, mats: MaterialLibrary): THREE.InstancedM
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-    mesh.castShadow = true;
+    mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.name = `map:scan${model}`;

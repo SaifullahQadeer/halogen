@@ -1,0 +1,212 @@
+{
+ "shots": {
+  "breaker": {
+   "local": [
+    {
+     "f": "shots/breaker-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/breaker-local-2",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/breaker-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/breaker-remote-2",
+     "hit": 0
+    }
+   ]
+  },
+  "ravager": {
+   "local": [
+    {
+     "f": "shots/ravager-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/ravager-local-2",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/ravager-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/ravager-remote-2",
+     "hit": 0
+    }
+   ]
+  },
+  "lance": {
+   "local": [
+    {
+     "f": "shots/lance-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/lance-local-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/lance-local-3",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/lance-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/lance-remote-2",
+     "hit": 0
+    }
+   ]
+  },
+  "sting": {
+   "local": [
+    {
+     "f": "shots/sting-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/sting-local-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/sting-local-3",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/sting-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/sting-remote-2",
+     "hit": 0
+    }
+   ]
+  }
+ },
+ "foley": {
+  "breaker.pumpBack": [
+   {
+    "f": "foley/breaker-pumpBack-1",
+    "hit": 0.032
+   }
+  ],
+  "breaker.pumpFwd": [
+   {
+    "f": "foley/breaker-pumpFwd-1",
+    "hit": 0.1232
+   }
+  ],
+  "shellIn": [
+   {
+    "f": "foley/shellIn-1",
+    "hit": 0.1047
+   },
+   {
+    "f": "foley/shellIn-2",
+    "hit": 0.1047
+   },
+   {
+    "f": "foley/shellIn-3",
+    "hit": 0.1047
+   }
+  ],
+  "magRelease": [
+   {
+    "f": "foley/magRelease-1",
+    "hit": 0.0072
+   }
+  ],
+  "magOut": [
+   {
+    "f": "foley/magOut-1",
+    "hit": 0.0692
+   }
+  ],
+  "magIn": [
+   {
+    "f": "foley/magIn-1",
+    "hit": 0.0154
+   }
+  ],
+  "boltRelease": [
+   {
+    "f": "foley/boltRelease-1",
+    "hit": 0.0366
+   }
+  ],
+  "chargeBack": [
+   {
+    "f": "foley/chargeBack-1",
+    "hit": 0.0327
+   }
+  ],
+  "chargeFwd": [
+   {
+    "f": "foley/chargeFwd-1",
+    "hit": 0.0499
+   }
+  ],
+  "sting.magOut": [
+   {
+    "f": "foley/sting-magOut-1",
+    "hit": 0.0121
+   }
+  ],
+  "sting.magIn": [
+   {
+    "f": "foley/sting-magIn-1",
+    "hit": 0.1107
+   }
+  ],
+  "sting.slideRelease": [
+   {
+    "f": "foley/sting-slideRelease-1",
+    "hit": 0.0689
+   }
+  ],
+  "lance.magIn": [
+   {
+    "f": "foley/lance-magIn-1",
+    "hit": 0.082
+   }
+  ],
+  "boltUp": [
+   {
+    "f": "foley/boltUp-1",
+    "hit": 0.0254
+   }
+  ],
+  "boltBack": [
+   {
+    "f": "foley/boltBack-1",
+    "hit": 0.0369
+   }
+  ],
+  "boltFwd": [
+   {
+    "f": "foley/boltFwd-1",
+    "hit": 0.0749
+   }
+  ],
+  "boltDown": [
+   {
+    "f": "foley/boltDown-1",
+    "hit": 0.0314
+   }
+  ]
+ }
+}

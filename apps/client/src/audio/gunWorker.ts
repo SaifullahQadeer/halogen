@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import type { WeaponId } from "@halogen/shared";
-import { FOLEY_IDS, renderFoley, renderShot, tailOf, tailSteps, type TailKind } from "./GunSynth";
+import { FOLEY_IDS, FX_IDS, FX_TAKES, renderFoley, renderFx, renderShot, tailOf, tailSteps, type TailKind } from "./GunSynth";
 
 /**
  * Renders the whole gun sound bank off the main thread (the heaviest sounds take
@@ -11,6 +11,7 @@ export type GunJob =
   | { kind: "shot"; weapon: WeaponId; local: boolean; v: number; chs: Float32Array[] }
   | { kind: "tail"; tail: TailKind; indoor: boolean; v: number; chs: Float32Array[] }
   | { kind: "foley"; id: string; chs: Float32Array[] }
+  | { kind: "fx"; id: string; v: number; chs: Float32Array[] }
   | { kind: "done" };
 
 const post = (msg: GunJob) => {
@@ -20,6 +21,10 @@ const post = (msg: GunJob) => {
 
 self.onmessage = (e: MessageEvent<{ sr: number }>) => {
   const sr = e.data.sr;
+  // Damage feedback first: it is tiny and the first fight needs it. Its own seeds, so
+  // the shot seeds below (and with them the Vanta's sound) never change.
+  let fxSeed = 5003;
+  for (const id of FX_IDS) for (let v = 0; v < FX_TAKES[id]; v++) post({ kind: "fx", id, v, chs: renderFx(id, sr, fxSeed++ * 6151, v) });
   let seed = 1;
   const tails = new Set<TailKind>();
   for (const w of ["vanta", "sting", "breaker", "ravager", "lance"] as WeaponId[]) {

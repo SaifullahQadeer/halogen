@@ -19,9 +19,13 @@ const CREDITS: [string, string][] = [
   ["Vanta — “M4 Carbine” by SINNIK", "Sketchfab · CC BY 4.0"],
   ["Breaker — “Remington 870 Police Magnum” by 8sianDude", "Sketchfab · CC BY 4.0"],
   ["Ravager — “KOMRAD 12 SAIGA 12” by Danya", "Sketchfab · CC BY 4.0"],
-  ["Lance, Sting, rocks, props, trees, backdrop, textures", "Poly Haven · CC0"],
+  ["Shipping containers — “Freight shipping container - Rusted” by Sousinho", "Sketchfab · CC BY 4.0"],
+  ["Crates — “Wooden Boxes” by MaX3Dd", "Sketchfab · CC BY 4.0"],
+  ["Lance, Sting, rocks, drums, trees, backdrop, textures", "Poly Haven · CC0"],
   ["Operator — “S.W.A.T. Operator - Remastered” by SpatialNeglect", "Sketchfab · Free Standard"],
   ["Animations", "Mixamo"],
+  ["Gunshots — The Free Firearm Sound Library (Jaszczak, Nelson, Heras, Nanney)", "CC0"],
+  ["Reload sounds — zer0_sol, SpringySpringo, LFA, BMacZero (OpenGameArt)", "CC0"],
 ];
 
 /** A titled group of settings. */

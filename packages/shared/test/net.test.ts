@@ -83,6 +83,55 @@ describe("client prediction parity", () => {
   });
 });
 
+describe("shotgun prediction", () => {
+  /** Spam-click (buffered pulls), reload, interrupt the reload by firing, switch. */
+  const shotgunScript = (i: number): InputCommand => {
+    const c = emptyInput(i + 1, Math.sin(i / 50) * 0.8, 0.3, 0);
+    c.moveZ = i % 160 < 100 ? 1 : 0;
+    if (i % 11 === 0) c.buttons |= Btn.Fire;
+    if (i % 260 === 200) c.buttons |= Btn.Reload;
+    c.slot = i % 500 > 470 ? 1 : 0;
+    return c;
+  };
+
+  it("buffered pulls and shell-by-shell reloads predict exactly, through reconciliation", () => {
+    const sg = { primary: "breaker" as const, secondary: "sting" as const };
+    const server = new GameWorld(settings, 5);
+    const client = new GameWorld(settings, 99);
+    const sp = server.addPlayer({ id: "p", name: "p", isBot: false, loadout: sg, color: PLAYER_COLORS[0] });
+    const cp = client.addPlayer({ id: "p", name: "p", isBot: false, loadout: sg, color: PLAYER_COLORS[0] });
+    applySelf(cp, unpackSelf(packSelf(sp, 0, server.tick))!);
+    const pending: InputCommand[] = [];
+    const LATENCY = 7;
+    let shellsServer = 0,
+      interrupts = 0;
+    for (let i = 0; i < 900; i++) {
+      const cmd = shotgunScript(i);
+      pending.push(cmd);
+      client.predictTick("p", cmd, false);
+      if (i >= LATENCY) {
+        const ev = server.step(new Map([["p", pending.find((c) => c.seq === i + 1 - LATENCY)!]]));
+        shellsServer += ev.filter((e) => e.type === "shell").length;
+        interrupts += ev.filter((e) => e.type === "reloadend" && e.interrupted).length;
+      }
+      if (i % 3 === 0 && i >= LATENCY) {
+        const self = unpackSelf(packSelf(sp, sp.lastInputSeq, server.tick))!;
+        expect(self.fireBuffer).toBe(sp.fireBuffer);
+        applySelf(cp, self);
+        for (const c of pending) if (c.seq > self.ack) client.predictTick("p", c, false);
+      }
+    }
+    for (let s = 900 - LATENCY + 1; s <= 900; s++) server.step(new Map([["p", pending.find((c) => c.seq === s)!]]));
+    expect(shellsServer).toBeGreaterThan(0);
+    expect(interrupts).toBeGreaterThan(0);
+    expect(cp.weapons[0].ammo).toBe(sp.weapons[0].ammo);
+    expect(cp.shotIndex).toBe(sp.shotIndex);
+    expect(cp.reloadTimer).toBeCloseTo(sp.reloadTimer, 9);
+    expect(cp.fireBuffer).toBeCloseTo(sp.fireBuffer, 9);
+    expect(cp.cooldown).toBeCloseTo(sp.cooldown, 9);
+  });
+});
+
 describe("lag compensation with fractional view ticks", () => {
   it("hits a strafing target at an interpolated past position", () => {
     const w = new GameWorld(settings, 3);

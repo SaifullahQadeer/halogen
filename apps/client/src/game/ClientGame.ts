@@ -17,12 +17,13 @@ import {
 } from "@halogen/shared";
 import type { AudioEngine } from "../audio/AudioEngine";
 import type { Input } from "../core/Input";
-import { verticalFov, type Action, type Settings } from "../core/Settings";
+import { verticalFov, type Action, type Quality, type Settings } from "../core/Settings";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import type { SurfaceKind } from "../render/Effects";
 import type { GameRenderer } from "../render/GameRenderer";
 import type { Session } from "../session/Session";
 import { DamageNumbers } from "../ui/DamageNumbers";
+import { Nameplates } from "../ui/Nameplates";
 import { h } from "../ui/dom";
 import { Hud } from "../ui/Hud";
 import { clickToPlay, DeathScreen, pauseMenu, resultsScreen } from "../ui/Overlays";
@@ -43,6 +44,15 @@ const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN_V = { x: 0, y: -1, z: 0 };
+
+/** Clamp `c` into the range between 0 and `v` (either sign). */
+const within = (c: number, v: number) => (v >= 0 ? Math.min(Math.max(c, 0), v) : Math.max(Math.min(c, 0), v));
+/**
+ * How much of the recoil that just recovered (v0 → v1) the player had already
+ * countered (`c`, same sign as v0): that part is returned to the aim.
+ */
+const recovered = (v0: number, v1: number, c: number) =>
+  v0 > 0 ? Math.max(0, Math.min(v0 - Math.max(v1, 0), c)) : v0 < 0 ? Math.min(0, Math.max(v0 - Math.min(v1, 0), c)) : 0;
 
 /** Map material → impact/footstep surface class. */
 const surfaceOf = (m: MaterialId | null): SurfaceKind =>
@@ -85,13 +95,30 @@ export class ClientGame {
   private killerId: string | null = null;
   private deathTime = 0;
   private shake = 0;
-  /** Camera recoil shown on screen: follows the simulated kick over ~30 ms instead of snapping in one tick. */
+  /**
+   * Camera recoil shown on screen. It eases (~25 ms) toward the sim's newest
+   * recoil, which is exactly what the next round is fired with, so the
+   * crosshair centre stays where the bullets go.
+   */
   private viewRecoilP = 0;
   private viewRecoilY = 0;
+  /**
+   * Recoil the player has already countered with the mouse (same sign as the
+   * recoil, never larger). When the kick recovers after a burst, this part is
+   * handed back to the aim so recovery never drags the view past the point the
+   * player pulled to (no "overshoot below the target" after a spray).
+   */
+  private recoilCompP = 0;
+  private recoilCompY = 0;
+  /** Clock time of the local player's last shot (recovery hand-back waits for the spray to end). */
+  private lastShotAt = -1e9;
+  /** Crosshair spread (radians), eased so bloom grows/shrinks smoothly instead of in tick steps. */
+  private spreadView = 0;
   /** Smoothed sun / open-sky at the camera (first-person weapon lighting). */
   private vmSun = 1;
   private vmSky = 1;
   private readonly dmgNums = new DamageNumbers();
+  private readonly plates: Nameplates;
   /** Last impact point on each player (anchors damage numbers where the round landed). */
   private readonly lastHitAt = new Map<string, { x: number; y: number; z: number; t: number }>();
   /** Shots per remote shooter (tracer rounds are every other shot on rapid-fire guns). */
@@ -133,6 +160,8 @@ export class ClientGame {
     this.scoreboard = new Scoreboard(session.map.name);
     this.root = h("div", { class: "screen", style: "pointer-events:none" }, this.dmgNums.el, this.hud.el, this.death.el, this.scoreboard.el);
     this.dmgNums.enabled = settings.data.damageNumbers;
+    this.plates = new Nameplates(session.physics, (id) => this.interpCache.get(id));
+    this.root.prepend(this.plates.el);
     uiRoot.append(this.root);
     gfx.showViewmodel = true;
 
@@ -321,6 +350,7 @@ export class ClientGame {
         this.hud.info(`Resolution reduced to hold 60 fps. For a sharper picture try the ${lower} preset (Settings › Video)`);
       }
     }
+    this.guardFrameRate(dt);
     const d = this.settings.data;
     const meNow = this.curById.get(this.session.localId) ?? this.me(this.cur);
 
@@ -334,13 +364,24 @@ export class ClientGame {
       // Blend into ADS sensitivity with the zoom: a hard switch at 50% ADS made
       // the crosshair speed jump mid-transition.
       const sens = d.sensitivity * MOUSE_SCALE * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads);
-      this.yaw -= mdx * sens;
+      const p0 = this.pitch;
+      const dYaw = -mdx * sens;
+      this.yaw += dYaw;
       this.pitch -= mdy * sens * d.sensitivityY * (d.invertY ? -1 : 1);
       this.pitch = THREE.MathUtils.clamp(this.pitch, -1.53, 1.53);
+      // Mouse movement against the kick counts as countered recoil.
+      this.recoilCompP = within(this.recoilCompP - (this.pitch - p0), this.viewRecoilP);
+      this.recoilCompY = within(this.recoilCompY - dYaw, this.viewRecoilY);
       const wheel = this.input.consumeWheel();
       if (wheel !== 0) this.slot = this.slot === 0 ? 1 : 0;
     } else {
       this.input.consumeWheel();
+    }
+
+    // A weapon swap cancels the sim's reload: stop the reload foley still to come.
+    if (this.slot !== this.audioSlot) {
+      this.audioSlot = this.slot;
+      this.audio.cancelReload();
     }
 
     // Fixed-step simulation.
@@ -364,6 +405,38 @@ export class ClientGame {
     }
     const alpha = this.paused ? 1 : THREE.MathUtils.clamp(this.acc / TICK_DT, 0, 1);
     this.renderFrame(dt, alpha);
+  }
+
+  private audioSlot = 0;
+  private slowTime = 0;
+  private lastStepDown = -1e9;
+
+  /**
+   * Smoothness guard: when frames stay slower than 45 fps for 3 s of play and
+   * dynamic resolution can't help (off, or already at its floor), drop one
+   * graphics preset (or switch dynamic resolution on at Low) and say so.
+   */
+  private guardFrameRate(dt: number) {
+    if (!this.started || this.paused || document.hidden) return;
+    this.slowTime = dt > 1 / 45 ? this.slowTime + dt : Math.max(0, this.slowTime - dt * 2);
+    const d = this.settings.data;
+    const atFloor = !d.dynamicResolution || this.gfx.effectiveScale <= 0.6;
+    const now = performance.now();
+    if (this.slowTime < 3 || !atFloor || now - this.lastStepDown < 6000) return;
+    this.slowTime = 0;
+    this.lastStepDown = now;
+    const order: Quality[] = ["high", "medium", "low"];
+    const next = order[order.indexOf(d.quality) + 1];
+    if (next) {
+      this.settings.update((s) => {
+        s.quality = next;
+        s.qualityAuto = false;
+      });
+      this.hud.info(`Graphics lowered to ${next === "medium" ? "Balanced" : "Performance"} to keep the game smooth (Settings › Video)`);
+    } else if (!d.dynamicResolution) {
+      this.settings.update((s) => (s.dynamicResolution = true));
+      this.hud.info("Dynamic resolution switched on to keep the game smooth (Settings › Video)");
+    }
   }
 
   private curById = new Map<string, PlayerSnapshot>();
@@ -443,8 +516,11 @@ export class ClientGame {
     const adsEase = ads * ads * (3 - 2 * ads);
 
     // Springs.
-    this.landDipV += (-60 * this.landDip - 9 * this.landDipV) * dt;
-    this.landDip += this.landDipV * dt;
+    // Fixed substeps keep the spring stable at low frame rates.
+    for (let n = Math.min(60, Math.max(1, Math.ceil(dt * 240))), i = 0, h = dt / n; i < n; i++) {
+      this.landDipV += (-60 * this.landDip - 9 * this.landDipV) * h;
+      this.landDip += this.landDipV * h;
+    }
     this.shake = Math.max(0, this.shake - dt * 3);
 
     // Camera.
@@ -456,23 +532,51 @@ export class ClientGame {
       if (me.grounded && dy > 0.08 && dy < 0.6) this.stepOffset = Math.max(-0.6, this.stepOffset - dy);
       this.lastFeetY = local.pos.y;
       this.stepOffset *= Math.exp(-dt * 14);
-      cam.position.set(local.pos.x, local.pos.y + eye + this.landDip * 0.08 + this.stepOffset, local.pos.z);
-      const rp = lerp(prevMe.recoilPitch, me.recoilPitch, alpha);
-      const ry = lerp(prevMe.recoilYaw, me.recoilYaw, alpha);
-      // The sim applies each kick within one tick; easing it over ~30 ms keeps
-      // full-auto from reading as a 10 Hz judder. Converged by the next round.
-      const kr = 1 - Math.exp(-dt / 0.03);
-      this.viewRecoilP += (rp - this.viewRecoilP) * kr;
-      this.viewRecoilY += (ry - this.viewRecoilY) * kr;
-      // Shake from smooth noise: per-frame random offsets jitter at the frame rate.
-      const sh = d.cameraShake ? this.shake * 0.006 : 0;
+      // Shake from smooth noise (per-frame random offsets jitter at the frame rate).
+      // It rolls the view and nudges the eye by millimetres but never turns it:
+      // pitch/yaw shake moved the crosshair off the line the sim fires along.
+      const sh = d.cameraShake ? this.shake : 0;
       const c = this.clock;
       const nx = Math.sin(c * 37.3) * 0.6 + Math.sin(c * 23.1 + 1.3) * 0.4;
       const ny = Math.sin(c * 41.7 + 2.1) * 0.6 + Math.sin(c * 19.3 + 0.4) * 0.4;
-      cam.rotation.set(this.pitch + this.viewRecoilP + nx * sh, this.yaw + this.viewRecoilY + ny * sh, 0);
+      cam.position.set(
+        local.pos.x + nx * sh * 0.006,
+        local.pos.y + eye + this.landDip * 0.08 + this.stepOffset + ny * sh * 0.005,
+        local.pos.z - ny * sh * 0.004,
+      );
+      // Follow the newest simulated recoil (the value the next shot uses), not the
+      // tick-interpolated one a tick behind it; the sim applies each kick within
+      // one tick, and easing it over ~25 ms keeps full-auto from a 10 Hz judder.
+      const vp0 = this.viewRecoilP,
+        vy0 = this.viewRecoilY;
+      const kr = 1 - Math.exp(-dt / 0.025);
+      this.viewRecoilP += (me.recoilPitch - vp0) * kr;
+      this.viewRecoilY += (me.recoilYaw - vy0) * kr;
+      // Hand back the recoil the player countered as it recovers, so the view
+      // settles where they pulled it instead of sinking below it. Held only
+      // while an auto spray / burst is still running (the sim's sustain cap
+      // relies on that recovery); it resumes the moment the trigger is released.
+      // A fixed post-shot wait here lost most of the hand-back: pump/bolt guns
+      // recover ~75% and the Vanta ~45% within the first ~0.2 s.
+      const sinceShot = this.clock - this.lastShotAt;
+      const streaming =
+        (me.fireMode === "auto" && this.input.enabled && this.input.isDown("fire") && sinceShot < w.fireInterval * 1.5 + 0.03) ||
+        (me.fireMode === "burst" && sinceShot < w.burst.interval * 1.5 + 0.03);
+      if (!streaming) {
+        const tp = recovered(vp0, this.viewRecoilP, this.recoilCompP);
+        const ty = recovered(vy0, this.viewRecoilY, this.recoilCompY);
+        this.pitch = THREE.MathUtils.clamp(this.pitch + tp, -1.53, 1.53);
+        this.yaw += ty;
+        this.recoilCompP -= tp;
+        this.recoilCompY -= ty;
+      }
+      this.recoilCompP = within(this.recoilCompP, this.viewRecoilP);
+      this.recoilCompY = within(this.recoilCompY, this.viewRecoilY);
+      cam.rotation.set(this.pitch + this.viewRecoilP, this.yaw + this.viewRecoilY, (nx - ny) * sh * 0.01);
       this.deathTime = 0;
     } else {
       // Death cam: rise above the body and track the killer.
+      this.recoilCompP = this.recoilCompY = 0;
       this.deathTime += dt;
       const rise = Math.min(1, this.deathTime / 1.2);
       cam.position.set(local.pos.x, local.pos.y + 1.4 + rise * 2.2, local.pos.z);
@@ -575,8 +679,10 @@ export class ClientGame {
     this.gfx.setLowHealth(me.alive && me.health < 35 ? 1 - me.health / 35 : 0);
 
     // HUD.
-    const spreadRad = lerp(prevMe.spread, me.spread, alpha);
-    const spreadPx = (Math.tan(spreadRad) / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) * (window.innerHeight / 2);
+    // Newest sim spread (the cone the next round uses), eased ~35 ms so bloom
+    // opens and closes smoothly instead of jumping a step per shot / tick.
+    this.spreadView += (me.spread - this.spreadView) * (1 - Math.exp(-dt / 0.035));
+    const spreadPx = (Math.tan(this.spreadView) / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) * (window.innerHeight / 2);
     const scoped = w.scoped ? THREE.MathUtils.clamp((ads - 0.85) / 0.15, 0, 1) : 0;
     this.hud.update(
       {
@@ -593,6 +699,7 @@ export class ClientGame {
       },
       dt,
     );
+    this.plates.update(dt, cam, this.cur, me, window.innerWidth, window.innerHeight, scoped);
     this.scoreboard.update(this.input.enabled && this.input.isDown("scoreboard"), this.cur, this.session.localId);
     if (this.resultsShown && this.overlay) {
       const cd = this.overlay.querySelector<HTMLElement>("[data-countdown]");
@@ -610,8 +717,11 @@ export class ClientGame {
     const mapHit = this.session.physics.castRay(o, dir, 120);
     let best = mapHit ? mapHit.toi : 120;
     let target: PlayerSnapshot | null = null;
+    const me = this.curById.get(this.session.localId);
     for (const p of this.cur.players) {
       if (p.id === this.session.localId || !p.alive) continue;
+      // Teammates have nameplates; the crosshair tag is for enemies.
+      if (me && this.cur.mode !== "ffa" && p.color === me.color) continue;
       const ip = this.interpPlayer(p.id, alpha)!;
       const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true }, o, dir, best);
       if (r && r.t < best) {
@@ -635,6 +745,7 @@ export class ClientGame {
           const cam = this.gfx.camera;
           cam.getWorldDirection(tmpV2);
           if (local) {
+            this.lastShotAt = this.clock;
             const vm = this.gfx.viewmodel!;
             vm.onShot();
             vm.muzzleViewSpace(from).applyMatrix4(cam.matrixWorld);
@@ -677,8 +788,11 @@ export class ClientGame {
             if (!imp.hit) return;
             const n = new THREE.Vector3(imp.normal.x, imp.normal.y, imp.normal.z);
             const heavy = pellets > 3 ? 0.4 : e.weapon === "lance" ? 2 : 1;
-            if (imp.playerId) fx.impact(to, n, "flesh", imp.headshot ? 2 : heavy);
-            else {
+            if (imp.playerId) {
+              fx.impact(to, n, "flesh", imp.headshot ? 2 : heavy);
+              // Your own hits already thud through the hit marker.
+              if (!local && (i === 0 || pellets <= 3)) this.audio.impact("flesh", imp.point, cam.position);
+            } else {
               const kind = surfaceOf(this.session.physics.materialAt({ x: to.x + n.x * 0.05, y: to.y + n.y * 0.05, z: to.z + n.z * 0.05 }, { x: -n.x, y: -n.y, z: -n.z }, 0.2));
               fx.impact(to, n, kind, heavy);
               if (i === 0 || pellets <= 3) this.audio.impact(kind, imp.point, cam.position);
@@ -705,7 +819,7 @@ export class ClientGame {
           }
           if (e.victim === lid) {
             this.hud.damageFrom(e.from.x, e.from.z, e.amount);
-            this.audio.hurt();
+            this.audio.hurt(e.amount);
             this.shake = Math.min(1, this.shake + e.amount / 40);
             this.gfx.hurt(e.amount / 55);
           }
@@ -728,6 +842,7 @@ export class ClientGame {
           if (e.victim === lid) {
             this.killerId = e.killer;
             this.death.show(killer, e.weapon, e.headshot, e.killer === lid);
+            this.audio.cancelReload();
             this.audio.death();
             this.adsToggled = false;
           }
@@ -741,6 +856,7 @@ export class ClientGame {
             this.yaw = e.yaw;
             this.pitch = 0;
             this.viewRecoilP = this.viewRecoilY = 0;
+            this.recoilCompP = this.recoilCompY = 0;
             this.slot = 0;
             this.killerId = null;
             this.adsToggled = this.crouchToggled = this.sprintToggled = false;
@@ -750,7 +866,11 @@ export class ClientGame {
           this.lastPos.delete(e.player);
           break;
         case "reload":
-          if (e.player === lid) this.audio.reload(e.weapon, WEAPONS[e.weapon].reloadTime);
+          // Shell-fed guns pass the planned shell count; inserts stop on "reloadend".
+          if (e.player === lid) this.audio.reload(e.weapon, WEAPONS[e.weapon].reloadTime, e.shells);
+          break;
+        case "reloadend":
+          if (e.player === lid) this.audio.reloadEnd(e.interrupted);
           break;
         case "dryfire":
           if (e.player === lid) this.audio.dryFire();
@@ -833,6 +953,7 @@ export class ClientGame {
     this.input.exitLock();
     for (const av of this.avatars.values()) av.dispose();
     this.avatars.clear();
+    this.plates.dispose();
     this.gfx.effects.clear();
     this.gfx.showViewmodel = false;
     this.root.remove();

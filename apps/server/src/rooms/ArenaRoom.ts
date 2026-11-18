@@ -1,6 +1,7 @@
 import { Room, type Client } from "@colyseus/core";
 import {
   BotManager,
+  Btn,
   DEFAULT_LOADOUT,
   DEFAULT_MATCH,
   GameWorld,
@@ -52,7 +53,9 @@ const NAME_RE = /[^\p{L}\p{N} _\-.]/gu;
  * Event types only the acting player cares about — and that player already
  * predicted them locally, so the server never needs to send them.
  */
-const PREDICTED_SELF_ONLY = new Set<GameEvent["type"]>(["reload", "dryfire", "jump", "slide", "firemode"]);
+const PREDICTED_SELF_ONLY = new Set<GameEvent["type"]>(["reload", "shell", "reloadend", "dryfire", "jump", "slide", "firemode"]);
+/** Edge-triggered buttons: if a command carrying one is dropped, the press moves to the next command. */
+const EDGE_BUTTONS = Btn.Fire | Btn.Reload | Btn.FireMode;
 
 /**
  * Authoritative online arena. Runs the same GameWorld as single-player at
@@ -234,7 +237,19 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       seat.queue.push(c);
     }
     // Bound input latency: if the client got ahead, drop the oldest commands.
-    while (seat.queue.length > MAX_QUEUE) seat.queue.shift();
+    // Keep a press (rising edge) made inside a dropped command so a click is never
+    // lost. Only presses carry over: OR-ing a merely held Fire into a command where
+    // it was already released would fire an extra automatic round the client never predicted.
+    if (seat.queue.length > MAX_QUEUE) {
+      let prev = seat.last.buttons;
+      let carry = 0;
+      while (seat.queue.length > MAX_QUEUE) {
+        const dropped = seat.queue.shift()!;
+        carry |= dropped.buttons & ~prev & EDGE_BUTTONS;
+        prev = dropped.buttons;
+      }
+      seat.queue[0].buttons |= carry;
+    }
   }
 
   // ── Simulation ─────────────────────────────────────────────────────
