@@ -7,13 +7,34 @@ export const isLoopback = (host: string) => host === "localhost" || host === "[:
 export const displayUrl = (u: string) => u.replace(/\/+$/, "");
 
 /**
- * The public link friends open (Hostinger Preview via `npm run share`), or null:
- * the page's own address when it was opened through the link, otherwise the
- * link the server reports.
+ * Links friends open: `pub` works from anywhere (Hostinger Preview via `npm run share`),
+ * `lan` from the same Wi-Fi (the server listens on every interface). The page's own
+ * address wins when it was opened through one of them.
  */
+export const inviteLinks = (info: ServerInfo | null): { pub: string | null; lan: string | null } => {
+  const pageRemote = !!location.hostname && !isLoopback(location.hostname);
+  const pub = location.protocol === "https:" && pageRemote ? location.origin : (info?.urls.find((u) => /^https:\/\//.test(u)) ?? null);
+  let lan: string | null = location.protocol === "http:" && pageRemote ? location.origin : null;
+  if (!lan) {
+    const u = info?.urls.find((x) => /^http:\/\//.test(x));
+    if (u) {
+      try {
+        const x = new URL(u);
+        // Dev: the game server doesn't serve the client, so friends open this page's port on the LAN IP.
+        if (!info?.clientServed) x.port = location.port;
+        lan = x.origin;
+      } catch {
+        lan = null;
+      }
+    }
+  }
+  return { pub, lan };
+};
+
+/** The best single link to share (public first). */
 export const inviteUrl = (info: ServerInfo | null): string | null => {
-  if (location.protocol === "https:" && location.hostname && !isLoopback(location.hostname)) return location.origin;
-  return info?.urls.find((u) => /^https:\/\//.test(u)) ?? null;
+  const l = inviteLinks(info);
+  return l.pub ?? l.lan;
 };
 
 /**

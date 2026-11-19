@@ -1,5 +1,5 @@
 // `npm run share`: build the client, start the game server (client + WebSocket on
-// one port, this machine only) and open a Hostinger Preview tunnel to it, so
+// one port, also reachable on the LAN) and open a Hostinger Preview tunnel to it, so
 // anyone can join at https://<random>.hostingerpreview.com while this runs.
 // The link is written to apps/server/.public-url so the Online tab's "Invite
 // friends" box shows it. Ctrl+C stops the tunnel and the server.
@@ -48,7 +48,7 @@ const stop = (code = 0) => {
 process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
 
-const server = spawn("npm", ["run", "serve", "-w", "@halogen/server"], { cwd: root, shell: win, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" } });
+const server = spawn("npm", ["run", "serve", "-w", "@halogen/server"], { cwd: root, shell: win, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, PORT: String(port) } });
 children.push(server);
 server.on("exit", (code) => {
   console.error(`[share] game server stopped (${code})`);
@@ -71,31 +71,54 @@ for (;;) {
   await new Promise((r) => setTimeout(r, 400));
 }
 
-console.log(`[share] opening Hostinger Preview for http://127.0.0.1:${port} …`);
-const tunnel = spawn(cli === "hostinger" ? "hostinger" : `"${cli}"`, ["preview", "--url", `http://127.0.0.1:${port}`, "--json"], { cwd: root, shell: win, stdio: ["inherit", "pipe", "inherit"] });
-children.push(tunnel);
-let shown = false;
-let buf = "";
-tunnel.stdout.on("data", (chunk) => {
-  buf += chunk.toString();
-  let nl;
-  while ((nl = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, nl).trim();
-    buf = buf.slice(nl + 1);
-    if (!line) continue;
-    const m = line.match(/https:\/\/[a-z0-9-]+\.hostingerpreview\.com/i);
-    if (m && !shown) {
-      shown = true;
-      fs.writeFileSync(urlFile, m[0]);
-      console.log(["", "  ┌───────────────────────────────────────────────────────────────────────────┐", `    HALOGEN is live:  ${m[0]}`, "    Send this link to your friends. It works while this window stays open.", "  └───────────────────────────────────────────────────────────────────────────┘", ""].join("\n"));
-    } else if (!m) {
-      console.log(`[preview] ${line}`);
+// --ttl <90m|12h|3d|7d>: how long each link lasts (Hostinger allows 1h to 7d). When a
+// link expires the tunnel is reopened automatically; Hostinger gives each run a new
+// address, which the Online tab's "Invite friends" box picks up from .public-url.
+const ttlArg = process.argv.indexOf("--ttl");
+const ttl = ttlArg > 0 && process.argv[ttlArg + 1] ? process.argv[ttlArg + 1] : "7d";
+const cliCmd = cli === "hostinger" ? "hostinger" : `"${cli}"`;
+let stopping = false;
+process.on("SIGINT", () => (stopping = true));
+
+const openTunnel = (attempt = 0) => {
+  console.log(`[share] opening Hostinger Preview for http://127.0.0.1:${port} (lasts ${ttl}) …`);
+  const tunnel = spawn(cliCmd, ["preview", "--url", `http://127.0.0.1:${port}`, "--ttl", ttl, "--json"], { cwd: root, shell: win, stdio: ["inherit", "pipe", "inherit"] });
+  children.push(tunnel);
+  let shown = false;
+  let buf = "";
+  const opened = Date.now();
+  tunnel.stdout.on("data", (chunk) => {
+    buf += chunk.toString();
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const m = line.match(/https:\/\/[a-z0-9-]+\.hostingerpreview\.com/i);
+      if (m && !shown) {
+        shown = true;
+        fs.writeFileSync(urlFile, m[0]);
+        console.log(["", "  ┌───────────────────────────────────────────────────────────────────────────┐", `    HALOGEN is live:  ${m[0]}`, `    Send this link to your friends. It works while this window stays open (up to ${ttl}).`, "  └───────────────────────────────────────────────────────────────────────────┘", ""].join("\n"));
+      } else if (!m) {
+        console.log(`[preview] ${line}`);
+      }
     }
-  }
-});
-tunnel.on("exit", (code) => {
-  if (code === 77) console.error(`[share] Not signed in to Hostinger. Run once:  ${cli === "hostinger" ? "hostinger" : `"${cli}"`} auth login   (opens your browser), then npm run share again.`);
-  else if (code === 78) console.error("[share] Hostinger took this Preview down.");
-  console.error(`[share] Hostinger Preview stopped (${code})`);
-  stop(code ?? 0);
-});
+  });
+  tunnel.on("exit", (code) => {
+    fs.rmSync(urlFile, { force: true });
+    if (stopping) return;
+    if (code === 77) {
+      console.error(`[share] Not signed in to Hostinger. Run once:  ${cliCmd} auth login   (opens your browser), then npm run share again.`);
+      return stop(77);
+    }
+    if (code === 2) return stop(2); // usage error: retrying won't help
+    // Expired (0), taken down (78) or a network drop (1): reopen with a new link.
+    // Back off if it keeps failing straight away.
+    const quick = Date.now() - opened < 60_000;
+    const next = quick ? attempt + 1 : 0;
+    const wait = Math.min(60_000, 2000 * 2 ** Math.min(next, 5));
+    console.error(`[share] Hostinger Preview ended (${code}); reopening in ${Math.round(wait / 1000)} s with a new link…`);
+    setTimeout(() => !stopping && openTunnel(next), wait);
+  });
+};
+openTunnel();

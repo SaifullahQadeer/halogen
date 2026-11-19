@@ -672,6 +672,11 @@ export class NetworkSession implements Session {
     if (!this.closed) this.room.send(Msg.Team, { team });
   }
 
+  /** Lobby host: move another player to team 0 (red) or 1 (blue). Ignored unless we host a waiting team lobby. */
+  assignTeam(player: string, team: 0 | 1) {
+    if (!this.closed) this.room.send(Msg.AssignTeam, { player, team });
+  }
+
   /**
    * Pending (joined a live match with pickTeam): enter on team 0 (red) or 1 (blue);
    * omitted → the smaller team. Ignored by the server unless this seat is pending.

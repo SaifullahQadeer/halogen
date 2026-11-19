@@ -1,9 +1,9 @@
 import { MAX_PLAYERS, TEAM_COLORS, teamIndex, type BotDifficulty, type LobbySettings, type MatchMode, type PlayerSnapshot, type WorldSnapshot } from "@halogen/shared";
-import { lastServerInfo } from "../net/OnlineService";
+import { lastServerInfo, onlineRef } from "../net/OnlineService";
 import type { Session } from "../session/Session";
 import { field, segmented, slider } from "./controls";
 import { clear, h, hex, setText } from "./dom";
-import { copyRow, displayUrl, inviteUrl } from "./share";
+import { copyRow, displayUrl, inviteLinks } from "./share";
 
 /** Display order and labels of the two teams: Team A is blue (team index 1), Team B red (index 0). */
 export const TEAM_SIDES = [
@@ -17,6 +17,8 @@ export interface LobbyControls {
   readonly roomId?: string;
   /** Switch side (team index: 0 red / Team B, 1 blue / Team A). */
   setTeam?(team: 0 | 1): void;
+  /** Host: move another player to a side. */
+  assignTeam?(player: string, team: 0 | 1): void;
   /** Host: start the match. */
   startMatch?(): void;
   /** Host: change match settings while waiting. */
@@ -73,6 +75,11 @@ export class MatchLobby {
   private pending: Partial<LobbySettings> = {};
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private snap: WorldSnapshot | null = null;
+  private readonly people: HTMLElement;
+  private peopleKey = "";
+  /** Presence id → when we invited them (button shows "Invited" for a while). */
+  private invited = new Map<string, number>();
+  private unsubOnline: (() => void) | null = null;
 
   constructor(
     session: Session,
@@ -81,6 +88,8 @@ export class MatchLobby {
     this.ctl = session as Session & LobbyControls;
     this.sub = h("p");
     this.invite = h("div", { class: "set-card ml-invite" });
+    this.people = h("div", { class: "set-card ml-people" });
+    this.unsubOnline = onlineRef.current?.onChange(() => this.renderPeople()) ?? null;
     this.teamsEl = h("div", { class: "ml-teams" });
     this.settingsEl = h("div", { class: "set-card ml-settings" });
     this.startEl = h("div", { class: "ml-start" });
@@ -90,16 +99,27 @@ export class MatchLobby {
       h(
         "div",
         { class: "dialog panel match-lobby", attrs: { role: "dialog", "aria-modal": "true", "aria-label": "Match lobby" } },
-        h("div", { class: "panel-head" }, h("div", null, h("h2", null, session.title || "Arena"), this.sub), h("span", { class: "tag lobby" }, "Lobby")),
+        h(
+          "div",
+          { class: "panel-head" },
+          h("div", null, h("h2", null, session.title || "Arena"), this.sub),
+          h(
+            "div",
+            { class: "ml-head-actions" },
+            h("span", { class: "tag lobby" }, "Group"),
+            // Always visible way out of the group (the footer can scroll off on short windows).
+            h("button", { class: "btn small danger", attrs: { type: "button" }, onclick: () => this.cb.onLeave() }, "Leave group"),
+          ),
+        ),
         h(
           "div",
           { class: "panel-body" },
-          h("div", { class: "ml-grid" }, h("div", { class: "ml-main" }, this.teamsEl, this.invite), h("div", { class: "ml-side" }, this.settingsEl, this.startEl)),
+          h("div", { class: "ml-grid" }, h("div", { class: "ml-main" }, this.teamsEl, this.people, this.invite), h("div", { class: "ml-side" }, this.settingsEl, this.startEl)),
         ),
         h(
           "div",
           { class: "panel-foot ml-foot" },
-          h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => this.cb.onLeave() }, "Leave arena"),
+          h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => this.cb.onLeave() }, "Leave group"),
           h("span", { class: "ml-foot-gap" }),
           h("button", { class: "btn", attrs: { type: "button" }, onclick: () => this.cb.onMenu() }, "Loadout & settings"),
           h("button", { class: "btn", attrs: { type: "button" }, onclick: () => this.cb.onPlay() }, "Walk around"),
@@ -159,6 +179,7 @@ export class MatchLobby {
       this.renderStart(snap, isHost);
     }
 
+    if (!this.people.firstChild) this.renderPeople();
     const info = lastServerInfo();
     if (info !== this.infoShown) {
       this.infoShown = info;
@@ -184,16 +205,63 @@ export class MatchLobby {
     clear(this.invite);
     this.invite.append(h("h3", null, "Invite friends"));
     const code = this.ctl.roomId;
-    const link = inviteUrl(lastServerInfo());
-    if (link) this.invite.append(field("Game link (anyone can open it)", copyRow(displayUrl(link), "Public game link")));
-    if (code) this.invite.append(field("Arena code (Online › Join)", copyRow(code, "Arena code", "ml-code")));
-    if (!code && !link) this.invite.append(h("p", { class: "hint" }, "Friends find this arena under Online › Open arenas."));
-    else this.invite.append(h("p", { class: "hint" }, "It also shows under Online › Open arenas as “Lobby · waiting for host”."));
+    const links = inviteLinks(lastServerInfo());
+    if (links.pub) this.invite.append(field("Game link (anyone can open it)", copyRow(displayUrl(links.pub), "Public game link")));
+    if (links.lan) this.invite.append(field("Same Wi-Fi link", copyRow(displayUrl(links.lan), "LAN game link")));
+    if (code) this.invite.append(field("Arena code (Home › Join with code)", copyRow(code, "Arena code", "ml-code")));
+    this.invite.append(h("p", { class: "hint" }, "Private group: only invited players or anyone with the code can join."));
+  }
+
+  /** Players online in the menus: the host (or anyone in the group) invites them in. */
+  private renderPeople() {
+    const o = onlineRef.current;
+    const code = this.ctl.roomId ?? "";
+    const list = o && o.subscribed ? o.presence.filter((p) => p.id !== o.selfId && !p.group) : [];
+    const now = Date.now();
+    const key = JSON.stringify([!!o?.subscribed, code, list.map((p) => [p.id, p.name, (this.invited.get(p.id) ?? 0) > now - 15000])]);
+    if (key === this.peopleKey) return;
+    this.peopleKey = key;
+    clear(this.people);
+    this.people.append(h("h3", null, "Invite players"));
+    if (!o?.subscribed || !code) {
+      this.people.append(h("p", { class: "hint" }, "Share the arena code below: friends type it on Home › Join with code."));
+      return;
+    }
+    if (!list.length) {
+      this.people.append(h("p", { class: "hint" }, "Nobody else is in the menus right now. Players who open the game show up here."));
+      return;
+    }
+    for (const p of list) {
+      const sent = (this.invited.get(p.id) ?? 0) > now - 15000;
+      const btn = h(
+        "button",
+        {
+          class: `btn small${sent ? "" : " primary"}`,
+          attrs: { type: "button", disabled: sent },
+          onclick: () => {
+            if (!o.sendInvite(p.id, code)) return;
+            this.invited.set(p.id, Date.now());
+            this.peopleKey = "";
+            this.renderPeople();
+            setTimeout(() => {
+              this.peopleKey = "";
+              this.renderPeople();
+            }, 15100);
+          },
+        },
+        sent ? "Invited" : "Invite",
+      );
+      this.people.append(h("div", { class: "ml-person" }, h("span", { class: "person-dot" }), h("b", null, p.name), btn));
+    }
   }
 
   private playerRow(p: PlayerSnapshot, snap: WorldSnapshot) {
     const you = p.id === this.ctl.localId;
     const host = p.id === snap.hostId;
+    // The host moves teammates between sides (team mode only).
+    const mode = snap.lobby?.mode ?? snap.mode;
+    const canMove = this.isHost(snap) && mode !== "ffa" && !!this.ctl.assignTeam && !you;
+    const other = (teamIndex(p.color) === 0 ? 1 : 0) as 0 | 1;
     return h(
       "div",
       { class: `ml-player${you ? " you" : ""}` },
@@ -201,6 +269,17 @@ export class MatchLobby {
       h("b", null, p.name),
       you ? h("small", null, "you") : null,
       host ? h("span", { class: "ml-host", attrs: { title: "Host" } }, h("i", { class: "ml-crown" }), "Host") : null,
+      canMove
+        ? h(
+            "button",
+            {
+              class: "btn small ml-move",
+              attrs: { type: "button", title: `Move to ${TEAM_SIDES.find((t) => t.team === other)!.name}` },
+              onclick: () => this.ctl.assignTeam?.(p.id, other),
+            },
+            `→ ${TEAM_SIDES.find((t) => t.team === other)!.short}`,
+          )
+        : null,
     );
   }
 
@@ -356,6 +435,8 @@ export class MatchLobby {
   dispose() {
     this.flush();
     clearTimeout(this.startTimer);
+    this.unsubOnline?.();
+    this.unsubOnline = null;
     this.el.remove();
   }
 }

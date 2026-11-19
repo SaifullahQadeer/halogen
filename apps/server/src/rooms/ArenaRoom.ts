@@ -107,6 +107,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.bots = new BotManager(this.world, settings.botDifficulty, Date.now() & 0xffff);
     this.targetBots = settings.botCount;
     this.lobbyRoom = options.lobby === true;
+    // Private group: joinable only by code / invite (hidden from quick play and the listing).
+    if (options.private === true) void this.setPrivate(true);
     // Lobby rooms wait for the host's Start (no bots, frozen clock, no damage).
     if (this.lobbyRoom) this.world.enterWaiting();
 
@@ -126,6 +128,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       if (lo && typeof lo === "object" && isValidLoadout(lo)) this.world.requestLoadout(client.sessionId, lo);
     });
     this.onMessage(Msg.Team, (client: Client, msg: unknown) => this.switchTeam(client, msg));
+    this.onMessage(Msg.AssignTeam, (client: Client, msg: unknown) => this.assignTeam(client, msg));
     this.onMessage(Msg.Start, (client: Client) => this.startFromLobby(client));
     this.onMessage(Msg.LobbySettings, (client: Client, msg: unknown) => this.changeLobbySettings(client, msg));
     this.onMessage(Msg.Deploy, (client: Client, msg: unknown) => this.deployPending(client, msg));
@@ -305,6 +308,14 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     if (!this.waiting || this.world.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return;
     if (!this.seats.has(client.sessionId)) return;
     if (this.world.setTeam(client.sessionId, team)) this.publishMeta();
+  }
+
+  /** Msg.AssignTeam { player, team }: the host moves any human to a side (team modes, lobby only). */
+  private assignTeam(client: Client, msg: unknown) {
+    const m = msg as { player?: unknown; team?: unknown } | null;
+    if (!this.waiting || client.sessionId !== this.hostId || this.world.settings.mode !== "tdm") return;
+    if (typeof m?.player !== "string" || (m.team !== 0 && m.team !== 1) || !this.seats.has(m.player)) return;
+    if (this.world.setTeam(m.player, m.team)) this.publishMeta();
   }
 
   /** Msg.Start: the host ends the lobby; bots fill in on the smaller teams. */

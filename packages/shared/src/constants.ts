@@ -19,12 +19,16 @@ export const PLAYER = {
 } as const;
 
 export const MOVE = {
-  walkSpeed: 6.6,
-  sprintSpeed: 9.2,
-  crouchSpeed: 3.4,
-  adsSpeed: 4.3,
-  /** Ground acceleration: ~0.11 s to walk speed — responsive without twitchy starts. */
-  groundAccel: 52,
+  walkSpeed: 7.6,
+  sprintSpeed: 10.6,
+  crouchSpeed: 3.9,
+  adsSpeed: 5.0,
+  /**
+   * Ground acceleration (~0.1 s to walk speed). With friction it also caps top speed at
+   * groundAccel / friction (× wish/walk while sprinting), so it must stay above
+   * walkSpeed × friction or the configured speeds are never reached.
+   */
+  groundAccel: 72,
   airAccel: 14,
   friction: 8,
   gravity: 22,

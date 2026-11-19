@@ -37,6 +37,12 @@ const p0 = Date.now();
 await new Promise((r) => setTimeout(r, 4000));
 pings.push(Date.now() - p0);
 check(patchesA > 20 && patchesB > 20, `state patches flowing (A ${patchesA}, B ${patchesB} in 4 s)`);
+// Server-measured round trip (Msg.Ping → Msg.Pong) of each human through the link.
+const pingsMs: number[] = [];
+(a.state as { players?: { forEach: (f: (p: { ping?: number; isBot?: boolean }) => void) => void } }).players?.forEach((p) => {
+  if (!p.isBot && p.ping) pingsMs.push(p.ping);
+});
+console.log(`  • round trip through the link: ${pingsMs.length ? pingsMs.map((p) => `${p} ms`).join(", ") : "not measured yet"}`);
 await a.leave();
 await b.leave();
 console.log(fail.length ? `\n✗ ${fail.length} check(s) failed` : "\n✓ public link works (page, info, WebSocket rooms)");

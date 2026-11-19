@@ -23,6 +23,59 @@ export class MenuStage {
   private dragging = false;
   /** Team-coloured glow on the floor under the operator (additive, FX layer, one draw). */
   private ring: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  /** Big angular HALOGEN emblem standing behind the operator (FX layer, one draw). */
+  private emblem: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+
+  /** The emblem: two slanted amber blades with a soft glow, drawn once into a texture. */
+  private makeEmblem() {
+    const W = 512,
+      H = 640;
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const g = c.getContext("2d")!;
+    const blade = (pts: [number, number][]) => {
+      g.beginPath();
+      g.moveTo(pts[0][0], pts[0][1]);
+      for (const p of pts.slice(1)) g.lineTo(p[0], p[1]);
+      g.closePath();
+    };
+    const shapes: [number, number][][] = [
+      // Upper blade sweeping right, lower blade sweeping left: a stylised bolt / "H" cut.
+      [[150, 70], [470, 70], [400, 210], [215, 210], [150, 330], [60, 330]],
+      [[360, 300], [450, 300], [360, 570], [40, 570], [110, 430], [295, 430]],
+    ];
+    g.save();
+    g.shadowColor = "rgba(255, 170, 20, 0.6)";
+    g.shadowBlur = 26;
+    for (const sh of shapes) {
+      blade(sh);
+      const grad = g.createLinearGradient(0, 60, 0, 580);
+      grad.addColorStop(0, "#f7bb1e");
+      grad.addColorStop(0.5, "#e9a40c");
+      grad.addColorStop(1, "#b97900");
+      g.fillStyle = grad;
+      g.fill();
+    }
+    g.restore();
+    // Faint inner bevel line for a machined edge.
+    g.strokeStyle = "rgba(255, 245, 200, 0.45)";
+    g.lineWidth = 3;
+    for (const sh of shapes) {
+      blade(sh);
+      g.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    // Constant transparency (never toggled): FX layer, outside the depth pre-pass.
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.82, depthWrite: false, toneMapped: false, fog: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.5 * (H / W)), mat);
+    mesh.layers.set(FX_LAYER);
+    mesh.renderOrder = 1;
+    this.gfx.scene.add(mesh);
+    return mesh;
+  }
 
   private makeRing() {
     const c = document.createElement("canvas");
@@ -51,6 +104,7 @@ export class MenuStage {
     if (this.operator) this.operator.root.visible = !on;
     for (const m of this.squad) m.av.root.visible = !on;
     if (this.ring) this.ring.visible = !on;
+    if (this.emblem) this.emblem.visible = !on;
   }
 
   /** Rotate the operator by a mouse drag (pixels). */
@@ -121,13 +175,21 @@ export class MenuStage {
 
   private ensure() {
     this.ring ??= this.makeRing();
-    this.ring.material.color.set(this.color);
+    // Warm studio glow under the operator (the team still shows on the armband).
+    this.ring.material.color.set(0xffb51e);
+    this.emblem ??= this.makeEmblem();
+    // 1.9 m behind the operator, facing the camera, its base a little below the knees.
+    const back = this.toCam.clone().multiplyScalar(-1.9);
+    this.emblem.position.set(this.pos.x + back.x, this.pos.y + 1.55, this.pos.z + back.z);
+    this.emblem.lookAt(this.pos.x + this.toCam.x * 10, this.pos.y + 1.55, this.pos.z + this.toCam.z * 10);
     this.ring.position.set(this.pos.x, this.pos.y + 0.02, this.pos.z);
     if (!this.operator) {
       this.operator = createCombatant("menu-operator", this.color, true);
       this.gfx.scene.add(this.operator.root);
     }
-    if (this.squad.length === 0) this.buildSquad();
+    // Single hero operator: the squad lives in the lobby panel.
+    // No rim on the lobby model: it read as orange edges.
+    (this.operator as { setHighlight?: (c: number, s: number) => void }).setHighlight?.(0, 0);
   }
 
   private clearSquad() {
@@ -178,9 +240,9 @@ export class MenuStage {
       sn = Math.sin(sway);
     const dx = this.toCam.x * c - this.toCam.z * sn;
     const dz = this.toCam.x * sn + this.toCam.z * c;
-    cam.position.set(this.pos.x + dx * 3.9, this.pos.y + 0.9 + Math.sin(this.time * 0.4) * 0.02, this.pos.z + dz * 3.9);
+    cam.position.set(this.pos.x + dx * 3.5, this.pos.y + 1.0 + Math.sin(this.time * 0.4) * 0.02, this.pos.z + dz * 3.5);
     // Aim below the waist: the operator sits in the upper frame, clear of the Play button.
-    cam.lookAt(this.pos.x, this.pos.y + 0.55, this.pos.z);
+    cam.lookAt(this.pos.x, this.pos.y + 0.92, this.pos.z);
     if (cam.fov !== 46) {
       cam.fov = 46;
       cam.updateProjectionMatrix();
@@ -191,6 +253,13 @@ export class MenuStage {
     this.operator?.dispose();
     this.operator = null;
     this.clearSquad();
+    if (this.emblem) {
+      this.emblem.removeFromParent();
+      this.emblem.geometry.dispose();
+      this.emblem.material.map?.dispose();
+      this.emblem.material.dispose();
+      this.emblem = null;
+    }
     if (this.ring) {
       this.ring.removeFromParent();
       this.ring.geometry.dispose();

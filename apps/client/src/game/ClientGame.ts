@@ -155,7 +155,7 @@ export class ClientGame {
   /** Phase the UI last reacted to (lobby ⇄ live transitions). */
   private phaseSeen: MatchPhase;
   /** "Pre-match lobby" strip while walking around in phase "waiting". */
-  private readonly lobbyBanner = h("div", { class: "lobby-banner hidden" }, h("b", null, "Pre-match lobby"), h("span", null, "Esc · teams & start"));
+  private readonly lobbyBanner = h("div", { class: "lobby-banner hidden" }, h("b", null, "Group lobby"), h("span", null, "Esc · teams, start or leave group"));
   /** Team-pick screen for a live match joined from a room card / arena code; built on first use. */
   private teamPick: TeamPick | null = null;
   /** The UI is in team-pick mode (local player `pending`, outside the pre-match lobby). */

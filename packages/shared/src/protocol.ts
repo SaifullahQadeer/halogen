@@ -216,6 +216,8 @@ export const Msg = {
    * ignores it. The player spawns on their side with the usual spawn protection.
    */
   Deploy: "dp",
+  /** C→S { player: string, team: 0 | 1 } — host moves a player to a team (team mode, phase "waiting" only) */
+  AssignTeam: "at",
 } as const;
 
 /** Client → server input batch (last N commands, redundancy against drops). */
@@ -257,6 +259,8 @@ export interface CreateRoomOptions {
    * After each match a lobby room returns to "waiting".
    */
   lobby?: boolean;
+  /** Private group (Home › Create private group): joinable only by invite or code. */
+  private?: boolean;
 }
 
 /** A human player in an arena room (lobby listing). */
@@ -278,6 +282,19 @@ export interface PresenceEntry {
   name: string;
   /** Server time (ms) the player connected. */
   since: number;
+  /** Set while the player hosts / sits in a private group (arena id): not invitable then. */
+  group?: string;
+}
+
+/**
+ * Lobby channel ("lobby" room) invite flow: C→S "invite" { to, roomId } from a
+ * group host; S→C "invite" (this) to the invited player; C→S "status"
+ * { group: roomId | null } marks the sender busy in the presence list.
+ */
+export interface GroupInvite {
+  fromId: string;
+  fromName: string;
+  roomId: string;
 }
 
 /** GET /__halogen/info on the game server's HTTP port: how others on the network reach it. */

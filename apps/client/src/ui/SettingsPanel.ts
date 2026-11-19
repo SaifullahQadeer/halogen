@@ -110,8 +110,18 @@ export class SettingsPanel {
           attrs: { type: "text", maxlength: 16, value: d.playerName, "aria-label": "Callsign", spellcheck: "false" },
         });
         name.addEventListener("input", () => this.set((s) => (s.playerName = escapeName(name.value) || "Operator")));
+        // Online server (was on the Online tab): empty = the machine this page came from.
+        const server = h("input", {
+          class: "text-input",
+          attrs: { type: "text", value: d.serverUrl, placeholder: "Automatic (this page's server)", "aria-label": "Game server", spellcheck: "false" },
+        });
+        server.addEventListener("change", () => this.set((s) => (s.serverUrl = server.value.trim())));
         b.append(
-          card("Profile", field("Callsign", name, "Shown to other players, in the kill feed and on the scoreboard. Up to 16 characters.")),
+          card(
+            "Profile",
+            field("Callsign", name, "Shown to other players, in the kill feed and on the scoreboard. Up to 16 characters."),
+            field("Game server", server, "Leave empty to use the server this page came from (e.g. a shared game link)."),
+          ),
           card(
             "Aim",
           h(

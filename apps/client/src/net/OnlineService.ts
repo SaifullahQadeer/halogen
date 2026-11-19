@@ -1,5 +1,5 @@
 import { Client, type Room } from "@colyseus/sdk";
-import { NET, type CreateRoomOptions, type JoinOptions, type PresenceEntry, type RoomMeta, type ServerInfo } from "@halogen/shared";
+import { NET, type CreateRoomOptions, type GroupInvite, type JoinOptions, type PresenceEntry, type RoomMeta, type ServerInfo } from "@halogen/shared";
 import type { Settings } from "../core/Settings";
 
 export interface RoomListing {
@@ -103,6 +103,9 @@ const fetchInfo = async (url: string, ms: number): Promise<ServerInfo | null> =>
   }
 };
 
+/** The app's one OnlineService (the in-match group lobby reads presence and sends invites through it). */
+export const onlineRef: { current: OnlineService | null } = { current: null };
+
 /**
  * Matchmaking + lobby. Subscribes to the server's LobbyRoom for a live,
  * push-updated list of arenas and of who is connected (presence), and
@@ -126,7 +129,12 @@ export class OnlineService {
   private sentName = "";
   private nameTimer: ReturnType<typeof setTimeout> | null = null;
 
+  private inviteListeners = new Set<(i: GroupInvite) => void>();
+  /** Arena id of the private group we host / sit in (sent as presence "status"). */
+  private group: string | null = null;
+
   constructor(private readonly settings?: Settings) {
+    onlineRef.current = this;
     // Callsign edits (Online tab or Settings › Profile) reach everyone's player list.
     settings?.onChange((d) => {
       if (!this.lobby || d.playerName === this.sentName) return;
@@ -201,8 +209,14 @@ export class OnlineService {
         this.emit();
       });
       lobby.onMessage("presence", (list: PresenceEntry[]) => {
-        this.presence = Array.isArray(list) ? list.filter((p) => p && typeof p.id === "string").map((p) => ({ id: p.id, name: String(p.name ?? "Operator"), since: Number(p.since) || 0 })) : [];
+        this.presence = Array.isArray(list)
+          ? list.filter((p) => p && typeof p.id === "string").map((p) => ({ id: p.id, name: String(p.name ?? "Operator"), since: Number(p.since) || 0, ...(typeof p.group === "string" ? { group: p.group } : {}) }))
+          : [];
         this.emit();
+      });
+      lobby.onMessage("invite", (i: GroupInvite) => {
+        if (!i || typeof i.roomId !== "string" || typeof i.fromName !== "string") return;
+        for (const l of this.inviteListeners) l({ fromId: String(i.fromId ?? ""), fromName: i.fromName.slice(0, 16), roomId: i.roomId });
       });
       lobby.onLeave(() => {
         if (this.lobby === lobby) {
@@ -214,6 +228,7 @@ export class OnlineService {
         }
       });
       this.setStatus("online");
+      if (this.group) lobby.send("status", { group: this.group });
       // A callsign typed while the join was in flight.
       if (this.callsign() !== this.sentName) this.sendName();
       if (!this.info) {
@@ -252,15 +267,51 @@ export class OnlineService {
     return this.client;
   }
 
+  /** Invites from group hosts (lobby channel). Returns an unsubscribe function. */
+  onInvite(l: (i: GroupInvite) => void) {
+    this.inviteListeners.add(l);
+    return () => this.inviteListeners.delete(l);
+  }
+
+  /** Invite a player from the presence list into our private group. False when not subscribed. */
+  sendInvite(to: string, roomId: string): boolean {
+    if (!this.lobby) return false;
+    try {
+      this.lobby.send("invite", { to, roomId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Mark us as in a private group (or not) in everyone's presence list. */
+  setGroup(roomId: string | null) {
+    this.group = roomId;
+    try {
+      this.lobby?.send("status", { group: roomId });
+    } catch {
+      /* lobby closing */
+    }
+  }
+
   async quickPlay(join: JoinOptions): Promise<Room> {
     const room = await withTimeout(this.requireClient().joinOrCreate("arena", { ...join }), 8000, "Matchmaking timed out");
     void this.leaveLobby(); // don't delay: the caller must attach message handlers right away
     return room;
   }
 
-  async create(opts: CreateRoomOptions, join: JoinOptions): Promise<Room> {
+  /**
+   * Create an arena. `keepLobby` (private groups): stay in the lobby channel so the
+   * host can keep inviting players from the presence list while the group waits.
+   */
+  async create(opts: CreateRoomOptions, join: JoinOptions, keepLobby = false): Promise<Room> {
     const room = await withTimeout(this.requireClient().create("arena", { ...opts, ...join }), 8000, "Creating the arena timed out");
-    void this.leaveLobby();
+    if (keepLobby) {
+      this.setGroup(room.roomId);
+      room.onLeave(() => {
+        if (this.group === room.roomId) this.setGroup(null);
+      });
+    } else void this.leaveLobby();
     return room;
   }
 
@@ -269,12 +320,24 @@ export class OnlineService {
    * its match is already running, the server keeps us pending on the team-pick
    * screen until Msg.Deploy instead of spawning us straight in.
    */
-  async joinById(roomId: string, join: JoinOptions): Promise<Room> {
+  async joinById(roomId: string, join: JoinOptions, keepLobby = false): Promise<Room> {
     const opts: JoinOptions = { name: join.name, loadout: join.loadout };
     if (join.pickTeam) opts.pickTeam = true;
     const room = await withTimeout(this.requireClient().joinById(roomId.trim(), opts), 8000, "Joining timed out");
-    void this.leaveLobby();
+    if (keepLobby) {
+      // A group on Home: stay in the lobby channel, marked busy while in the group.
+      this.setGroup(room.roomId);
+      room.onLeave(() => {
+        if (this.group === room.roomId) this.setGroup(null);
+      });
+    } else void this.leaveLobby();
     return room;
+  }
+
+  /** Leave the lobby channel once a group's match starts (the menu is gone while playing). */
+  async dropLobby() {
+    this.group = null;
+    await this.leaveLobby();
   }
 }
 

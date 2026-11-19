@@ -1,13 +1,17 @@
 import { createGameServer } from "./app";
+import { lanAddresses, setLanReachable } from "./http/info";
 
 if (process.argv.includes("--production")) process.env.NODE_ENV = "production";
 
 const port = Number(process.env.PORT ?? 2567);
 /**
- * Default: this machine only (127.0.0.1). Friends join through the public
- * Hostinger Preview link (`npm run share`), which tunnels to this port.
+ * Default: every interface, so friends on the same Wi-Fi can join at
+ * http://<lan-ip>:2567. HOST=127.0.0.1 keeps it on this machine (the Hostinger
+ * Preview tunnel works either way).
  */
-const host = process.env.HOST?.trim() || "127.0.0.1";
+const host = process.env.HOST?.trim() || undefined;
+const loopback = host === "localhost" || host === "::1" || /^127\./.test(host ?? "");
+setLanReachable(!loopback);
 const server = await createGameServer();
 try {
   // Colyseus' listen() never settles when the bind fails, so race it against the socket error.
@@ -22,9 +26,20 @@ try {
   process.exit(1);
 }
 
-const lines = [`[halogen] arena server listening on ${host} port ${port} (ws + http)`];
-if (server.clientServed()) lines.push(`  This machine:  http://localhost:${port}`, `  Public link for friends:  npm run share  (Hostinger Preview)`);
+const clientServed = server.clientServed();
+const lines = [`[halogen] arena server listening on ${host ?? "all interfaces"} port ${port} (ws + http)`];
+if (clientServed) lines.push(`  This machine:  http://localhost:${port}`);
 else lines.push(`  Game client not built: run "npm run host" (or "npm run build") to serve it from this port.`);
+if (!loopback) {
+  const lan = lanAddresses();
+  for (const a of lan) {
+    const where = clientServed ? `http://${a.address}:${port}` : `ws://${a.address}:${port} (server URL for the dev client)`;
+    lines.push(`  Same Wi-Fi / LAN:  ${where}   [${a.iface}${a.virtual ? ", virtual adapter" : ""}]`);
+  }
+  if (lan.length) lines.push(`  If friends can't connect, allow Node.js through Windows Firewall on Private networks.`);
+  else lines.push(`  No LAN address found: connect this machine to Wi-Fi/Ethernet so others on the network can join.`);
+}
+lines.push(`  Anywhere (internet):  npm run share  (Hostinger Preview link)`);
 console.log(lines.join("\n"));
 
 const shutdown = async () => {

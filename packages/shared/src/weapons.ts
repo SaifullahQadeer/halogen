@@ -99,7 +99,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     fireModes: ["auto", "burst", "semi"],
     burst: { count: 3, interval: ticks(4), delay: ticks(15) },
     fireInterval: ticks(6), // 600 rpm
-    damage: 35,
+    damage: 40,
     headMultiplier: 1.8,
     pellets: 1,
     falloffStart: 28,
@@ -122,7 +122,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
       pattern: [0, 0.1, 0.3, 0.55, 0.7, 0.55, 0.2, -0.25, -0.6, -0.8, -0.65, -0.25, 0.2, 0.55, 0.75, 0.5, 0.1, -0.35, -0.65, -0.45],
       sustain: 0.42,
     },
-    stats: { damage: 0.72, rate: 0.85, range: 0.7, control: 0.74, mobility: 0.7 },
+    stats: { damage: 0.8, rate: 0.85, range: 0.7, control: 0.74, mobility: 0.7 },
   },
   breaker: {
     id: "breaker",

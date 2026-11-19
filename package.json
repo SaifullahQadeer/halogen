@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "npm run dev -w @halogen/client",
     "dev:server": "npm run dev -w @halogen/server",
+    "dev:lan": "node scripts/dev-lan.mjs",
     "build": "npm run build -w @halogen/client",
     "host": "npm run build && npm run serve -w @halogen/server",
     "share": "node scripts/share.mjs",
@@ -22,7 +23,8 @@
     "test:net": "npm run nettest -w @halogen/server -- 10 120 12 && npm run test:reconnect -w @halogen/server && npm run test:cycle -w @halogen/server",
     "test:host": "npm run test:host -w @halogen/server",
     "test:lobby": "npm run test:lobby -w @halogen/server",
-    "test:join": "npm run test:join -w @halogen/server"
+    "test:join": "npm run test:join -w @halogen/server",
+    "test:group": "npm run test:group -w @halogen/server"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
