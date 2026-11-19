@@ -8,7 +8,7 @@ export { box, block, ramp, mirrorX, rotate180 } from "./maps/builders";
 export { initPhysics, PhysicsWorld } from "./sim/PhysicsWorld";
 export { SimPlayer } from "./sim/SimPlayer";
 export { simulateMovement, syncCollider, capsuleHalfHeight } from "./sim/Movement";
-export { LagHistory, traceShot, hitTestPose, currentSpread, pelletDirection, type HitboxPose } from "./sim/Combat";
+export { LagHistory, traceShot, hitTestPose, currentSpread, pelletDirection, RUN_HEAD_DROP, RUN_HEAD_FORWARD, type HitboxPose } from "./sim/Combat";
 export { GameWorld, reloadProgress, type AddPlayerOptions } from "./sim/GameWorld";
 export { NavGraph } from "./sim/NavGraph";
 export { BotManager, BOT_NAMES, PLAYER_COLORS } from "./sim/Bots";

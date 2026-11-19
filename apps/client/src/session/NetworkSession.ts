@@ -672,6 +672,17 @@ export class NetworkSession implements Session {
     if (!this.closed) this.room.send(Msg.Team, { team });
   }
 
+  /** Group lobby: mark ourselves ready / not ready (the host's Start needs every member ready). */
+  setReady(ready: boolean) {
+    if (!this.closed) this.room.send(Msg.Ready, { ready });
+  }
+
+  /** Group lobby: has this player pressed Ready (public schema flag)? */
+  isReady(id: string): boolean {
+    const players = (this.room.state as unknown as { players?: { get(id: string): { ready?: boolean } | undefined } }).players;
+    return !!players?.get(id)?.ready;
+  }
+
   /** Lobby host: move another player to team 0 (red) or 1 (blue). Ignored unless we host a waiting team lobby. */
   assignTeam(player: string, team: 0 | 1) {
     if (!this.closed) this.room.send(Msg.AssignTeam, { player, team });

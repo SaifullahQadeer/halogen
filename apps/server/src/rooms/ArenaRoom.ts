@@ -45,6 +45,8 @@ interface Seat {
   last: InputCommand;
   recvThisSecond: number;
   ping: number;
+  /** Group lobby: pressed Ready (cleared when a match starts or the room returns to waiting). */
+  ready: boolean;
 }
 
 const MAX_QUEUE = 10;
@@ -60,7 +62,7 @@ const META_COALESCE_MS = 100;
  */
 const PREDICTED_SELF_ONLY = new Set<GameEvent["type"]>(["reload", "shell", "reloadend", "dryfire", "jump", "slide", "firemode"]);
 /** Edge-triggered buttons: if a command carrying one is dropped, the press moves to the next command. */
-const EDGE_BUTTONS = Btn.Fire | Btn.Reload | Btn.FireMode;
+const EDGE_BUTTONS = Btn.Fire | Btn.Reload | Btn.FireMode | Btn.Slide;
 const DIFFICULTIES = ["easy", "normal", "hard"] as const;
 const validDifficulty = (v: unknown): v is BotDifficulty => DIFFICULTIES.includes(v as BotDifficulty);
 
@@ -129,6 +131,11 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     });
     this.onMessage(Msg.Team, (client: Client, msg: unknown) => this.switchTeam(client, msg));
     this.onMessage(Msg.AssignTeam, (client: Client, msg: unknown) => this.assignTeam(client, msg));
+    this.onMessage(Msg.Ready, (client: Client, msg: unknown) => {
+      const seat = this.seats.get(client.sessionId);
+      if (!seat || !this.waiting) return;
+      seat.ready = (msg as { ready?: unknown } | null)?.ready === true;
+    });
     this.onMessage(Msg.Start, (client: Client) => this.startFromLobby(client));
     this.onMessage(Msg.LobbySettings, (client: Client, msg: unknown) => this.changeLobbySettings(client, msg));
     this.onMessage(Msg.Deploy, (client: Client, msg: unknown) => this.deployPending(client, msg));
@@ -167,7 +174,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const loadout = options.loadout && isValidLoadout(options.loadout) ? options.loadout : DEFAULT_LOADOUT;
     this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor(), pending });
     const last = emptyInput(0);
-    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0 });
+    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0, ready: false });
     if (!this.hostId) this.hostId = client.sessionId;
     this.queueEvent({ type: "joined", player: client.sessionId, name });
     this.balanceBots();
@@ -321,6 +328,12 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   /** Msg.Start: the host ends the lobby; bots fill in on the smaller teams. */
   private startFromLobby(client: Client) {
     if (!this.waiting || client.sessionId !== this.hostId) return;
+    // Every member (not the host) must be ready.
+    for (const [id, seat] of this.seats) {
+      const p = this.world.players.get(id);
+      if (id !== this.hostId && p && !p.isBot && !seat.ready) return;
+    }
+    for (const seat of this.seats.values()) seat.ready = false;
     this.intermission = 0;
     // Bots join the smaller team (GameWorld.addPlayer) one by one, so teams come out balanced.
     // They are added before startMatch so its home-side respawn places them on their own side
@@ -464,6 +477,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
           // Same teams, scores stay visible until the host starts again; bots leave first,
           // so pending joiners are dealt onto the smaller team among the humans.
           for (const id of this.bots.ids()) this.bots.removeBot(id);
+          for (const seat of this.seats.values()) seat.ready = false;
           this.world.enterWaiting();
           this.balanceBots();
         } else this.world.restartMatch();
@@ -554,6 +568,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
       n.score = p.score;
       n.acc = p.shotsFired > 0 ? Math.round((p.shotsHit / p.shotsFired) * 100) : 0;
       n.ping = this.seats.get(p.id)?.ping ?? 0;
+      n.ready = this.waiting && (this.seats.get(p.id)?.ready ?? false);
     }
     for (const id of [...s.players.keys()]) if (!w.players.has(id)) s.players.delete(id);
     for (const [id, seat] of this.seats) {
@@ -609,7 +624,7 @@ const sanitize = (raw: unknown, tick: number): InputCommand | null => {
   cmd.moveZ = Math.max(-1, Math.min(1, finite(r.moveZ)));
   cmd.yaw = Q.wrapAngle(finite(r.yaw));
   cmd.pitch = Math.max(-1.55, Math.min(1.55, finite(r.pitch)));
-  cmd.buttons = finite(r.buttons) & 0x7f;
+  cmd.buttons = finite(r.buttons) & 0xff;
   cmd.slot = r.slot === 1 ? 1 : 0;
   // Lag compensation window is bounded server-side regardless of what the client claims.
   if (typeof r.viewTick === "number" && Number.isFinite(r.viewTick)) {

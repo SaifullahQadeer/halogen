@@ -86,6 +86,28 @@ describe("movement", () => {
     expect(Math.hypot(p.vel.x, p.vel.z)).toBeLessThan(0.05);
   });
 
+  it("Shift slide dash: one press from a run glides fast for the whole slide", () => {
+    const w = newWorld();
+    const p = addHuman(w, "a");
+    place(p, -18, 0.05, 20, 0);
+    run(w, 10, () => ({}));
+    run(w, 25, () => ({ a: { moveZ: 1 } }));
+    const before = Math.hypot(p.vel.x, p.vel.z);
+    run(w, 1, () => ({ a: { moveZ: 1, buttons: Btn.Slide } }));
+    expect(p.sliding).toBe(true);
+    const peak = Math.hypot(p.vel.x, p.vel.z);
+    expect(peak).toBeGreaterThan(Math.max(before, MOVE.slideSpeed * 0.9));
+    // Released at once: the dash still runs (it is not held like a crouch slide).
+    run(w, 20, () => ({ a: { moveZ: 1 } }));
+    expect(p.sliding).toBe(true);
+    run(w, 60, () => ({ a: { moveZ: 1 } }));
+    expect(p.sliding).toBe(false);
+    // Cooldown: an immediate second press does nothing.
+    run(w, 1, () => ({ a: { moveZ: 1, buttons: Btn.Slide } }));
+    run(w, 1, () => ({ a: { moveZ: 1 } }));
+    expect(p.sliding).toBe(p.slideCooldown <= 0);
+  });
+
   it("sprint is faster than walking", () => {
     const w = newWorld();
     const p = addHuman(w, "a");

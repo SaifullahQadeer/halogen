@@ -67,17 +67,12 @@ export function simulateMovement(
   const sprintReq = (held & Btn.Sprint) !== 0 && mz > 0.3 && !crouchHeld && p.ads < 0.3 && !firing;
   p.sprinting = sprintReq && (p.grounded || p.sprinting);
 
-  // Slide: crouch tapped while sprinting fast on the ground.
+  // Slide: the Slide dash (Shift) from a run, or crouch tapped while sprinting fast.
   p.slideCooldown = Math.max(0, p.slideCooldown - dt);
   let speed = horizontalSpeed(p);
-  if (
-    !p.sliding &&
-    (pressed & Btn.Crouch) !== 0 &&
-    p.grounded &&
-    (held & Btn.Sprint) !== 0 &&
-    speed > MOVE.walkSpeed * 0.85 &&
-    p.slideCooldown <= 0
-  ) {
+  const dash = (pressed & Btn.Slide) !== 0 && speed > MOVE.walkSpeed * 0.5;
+  const crouchSlide = (pressed & Btn.Crouch) !== 0 && (held & Btn.Sprint) !== 0 && speed > MOVE.walkSpeed * 0.85;
+  if (!p.sliding && p.grounded && p.slideCooldown <= 0 && (dash || crouchSlide)) {
     p.sliding = true;
     p.slideTime = MOVE.slideDuration;
     const boost = Math.max(speed, MOVE.slideSpeed) / (speed || 1);
@@ -89,7 +84,7 @@ export function simulateMovement(
   if (p.sliding) {
     p.slideTime -= dt;
     speed = horizontalSpeed(p);
-    if (p.slideTime <= 0 || !crouchHeld || speed < MOVE.crouchSpeed) {
+    if (p.slideTime <= 0 || speed < MOVE.crouchSpeed) {
       p.sliding = false;
       p.slideCooldown = MOVE.slideCooldown;
     }

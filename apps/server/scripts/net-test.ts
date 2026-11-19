@@ -41,6 +41,8 @@ console.log(`• server :${port} · ${CLIENTS} clients · ${LATENCY} ms simulate
 const endpoint = `ws://localhost:${port}`;
 interface Bot {
   marksman: boolean;
+  /** Tick of the marksman's last trigger pull. */
+  lastFire: number;
   shots: number;
   confirmed: number;
   name: string;
@@ -61,7 +63,7 @@ for (let i = 0; i < CLIENTS; i++) {
   const room = i === 0 ? await c.create("arena", { roomName: "Net test", mode: "ffa", maxHumans: 12, botFill: 2, botDifficulty: "normal", killLimit: 100, timeLimit: 0, name, loadout }) : await c.joinById(roomId, { name, loadout });
   roomId = room.roomId;
   const session = await NetworkSession.attach(room, loadout);
-  bots.push({ marksman, shots: 0, confirmed: 0, name, room, session, rng: new Rng(1000 + i), yaw: i, seq: 0, events: new Map() });
+  bots.push({ marksman, lastFire: -999, shots: 0, confirmed: 0, name, room, session, rng: new Rng(1000 + i), yaw: i, seq: 0, events: new Map() });
 }
 const serverRoom = matchMaker.getLocalRoomById(roomId) as unknown as { world: GameWorld; stats: { avgTickMs: number; maxTickMs: number; p99TickMs: number } };
 const world = serverRoom.world;
@@ -94,9 +96,12 @@ const marksmanScript = (b: Bot, t: number): InputCommand => {
     b.yaw = best.yaw;
     c.yaw = best.yaw;
     c.pitch = best.pitch;
-    if (me.ads > 0.95 && t % 70 === 0 && me.reload < 0 && me.ammo[0] > 0) {
+    // One shot per bolt cycle (70 ticks), fired as soon as a target is in view: a pull
+    // during the cycle would be dropped by the sim yet counted here as a miss.
+    if (me.ads > 0.95 && t - b.lastFire >= 70 && me.reload < 0 && me.ammo[0] > 0) {
       c.buttons |= Btn.Fire;
       b.shots++;
+      b.lastFire = t;
     }
   }
   return c;

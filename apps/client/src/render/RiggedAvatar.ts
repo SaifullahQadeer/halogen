@@ -540,6 +540,23 @@ export class RiggedAvatar {
     this.sinceShot = 0;
   }
 
+  /** Hit reaction (visual only): the torso snaps away from the shot; a kill shoves the body back. */
+  private flinch = 0;
+  private flinchHead = 0;
+  private readonly flinchDir = new THREE.Vector3(1, 0, 0);
+  private readonly knock = new THREE.Vector3();
+  private readonly knockV = new THREE.Vector3();
+  onHit(fromX: number, fromZ: number, amount: number, headshot: boolean, lethal: boolean) {
+    const dx = this.root.position.x - fromX,
+      dz = this.root.position.z - fromZ;
+    const len = Math.hypot(dx, dz) || 1;
+    this.flinchDir.set(dx / len, 0, dz / len);
+    const k = Math.min(1, amount / 35);
+    this.flinch = Math.min(1, this.flinch + 0.55 + 0.45 * k);
+    if (headshot) this.flinchHead = 1;
+    if (lethal) this.knockV.copy(this.flinchDir).multiplyScalar(2.2 + 2.5 * k);
+  }
+
   /** Team identification: rim light in `color` at `strength` (0 = off). */
   setHighlight(color: number, strength: number) {
     const key = `${color}:${strength}`;
@@ -555,6 +572,11 @@ export class RiggedAvatar {
     this.sinceShot += dt;
 
     if (!p.alive) {
+      if (this.knockV.lengthSq() > 1e-4) {
+        this.knock.addScaledVector(this.knockV, dt);
+        this.knockV.multiplyScalar(Math.exp(-5 * dt));
+      }
+      this.root.position.add(this.knock);
       this.twist = 0;
       this.bodyYaw = NaN;
       this.root.rotation.set(0, yaw, 0);
@@ -564,6 +586,9 @@ export class RiggedAvatar {
       return;
     }
     if (this.deathT >= 0) {
+      this.knock.set(0, 0, 0);
+      this.knockV.set(0, 0, 0);
+      this.flinch = this.flinchHead = 0;
       this.deathT = -1;
       this.dissolve.value = this.weaponDissolve.value = 0;
       if (this.currentWeapon) this.weapons.get(this.currentWeapon)!.visible = true;
@@ -607,9 +632,11 @@ export class RiggedAvatar {
       const fast = THREE.MathUtils.smoothstep(speed, 2.6, 4.6);
       const st = 1 - cw;
       target.idle = st * (1 - moving);
-      target.sprint = st * (p.sprinting ? wF * moving : 0);
-      target.run = st * (p.sprinting ? 0 : wF * moving * fast);
-      target.walk = st * (p.sprinting ? 0 : wF * moving * (1 - fast));
+      // Running is ~10 m/s by default now: past ~7.5 m/s the sprint cycle matches the feet.
+      const sprinty = p.sprinting || speed > 7.5;
+      target.sprint = st * (sprinty ? wF * moving : 0);
+      target.run = st * (sprinty ? 0 : wF * moving * fast);
+      target.walk = st * (sprinty ? 0 : wF * moving * (1 - fast));
       target.walkBack = st * wB * moving;
       target.strafeR = st * wR * moving;
       target.strafeL = st * wL * moving;
@@ -733,8 +760,8 @@ export class RiggedAvatar {
     this.accelS = damp(this.accelS, THREE.MathUtils.clamp(acc, -30, 30), 6, dt);
     const grounded = p.grounded && !p.sliding ? 1 : 0;
     // Lean into the turn (stronger at speed), and forward while speeding up.
-    this.bank = damp(this.bank, grounded * THREE.MathUtils.clamp(this.turnRate * speed * 0.011, -0.13, 0.13), 8, dt);
-    this.pitchLean = damp(this.pitchLean, grounded * THREE.MathUtils.clamp(-this.accelS * 0.006, -0.07, 0.05), 6, dt);
+    this.bank = damp(this.bank, grounded * THREE.MathUtils.clamp(this.turnRate * speed * 0.005, -0.05, 0.05), 8, dt);
+    this.pitchLean = damp(this.pitchLean, grounded * THREE.MathUtils.clamp(-this.accelS * 0.003, -0.03, 0.02), 6, dt);
     this.root.rotation.order = "YXZ";
     this.root.rotation.set(this.pitchLean, this.bodyYaw, this.bank);
   }
@@ -747,6 +774,8 @@ export class RiggedAvatar {
     for (let i = 0; i < this.spine.length; i++) this.spine[i]?.quaternion.copy(this.spineRest[i]);
     this.mixer.update(dt);
     this.recoil = damp(this.recoil, 0, 18, dt);
+    this.flinch = damp(this.flinch, 0, 9, dt);
+    this.flinchHead = damp(this.flinchHead, 0, 10, dt);
     if (this.deathT < 0) {
       // Only the ancestor chains are refreshed here; the renderer updates the rest.
       const share = [0.34, 0.4, 0.26];
@@ -770,6 +799,19 @@ export class RiggedAvatar {
         _q2.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld)).invert();
         const axis = _v2.copy(right).applyQuaternion(_q2).normalize();
         b.quaternion.premultiply(_q1.setFromAxisAngle(axis, ang));
+      }
+    }
+    if (this.deathT < 0 && this.flinch > 0.01) {
+      // Bend back about the horizontal axis across the shot direction (world space).
+      const axis = _v2.set(this.flinchDir.z, 0, -this.flinchDir.x);
+      const bones = [this.spine[1], this.spine[2]];
+      for (let i = 0; i < bones.length; i++) {
+        const b = bones[i];
+        if (!b?.parent) continue;
+        b.parent.updateWorldMatrix(true, false);
+        _q2.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld)).invert();
+        const local = _v1.copy(axis).applyQuaternion(_q2).normalize();
+        b.quaternion.premultiply(_q1.setFromAxisAngle(local, this.flinch * (i === 0 ? 0.16 : 0.12) + (i === 1 ? this.flinchHead * 0.25 : 0)));
       }
     }
     const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;

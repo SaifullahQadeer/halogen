@@ -143,6 +143,8 @@ export class GameRenderer {
   ambient: AmbientField | null = null;
   viewmodel: Viewmodel | null = null;
   showViewmodel = false;
+  /** Third-person camera: the first-person gun is not drawn (the operator carries it). */
+  thirdPerson = false;
   private composer!: EffectComposer;
   private prepass: PrepassRenderPass | null = null;
   private bloom: UnrealBloomPass | null = null;
@@ -400,7 +402,7 @@ export class GameRenderer {
     this.mapView?.update(time, this.profile.lamps, this.profile.volumetrics);
     this.effects.setFlashLight(this.profile.lamps);
     this.effects.updateAtmosphere(dt, this.camera);
-    if (this.vmPass) this.vmPass.enabled = this.showViewmodel;
+    if (this.vmPass) this.vmPass.enabled = this.showViewmodel && !this.thirdPerson;
     this.final?.update(time);
     this.gpu.begin();
     this.composer.render();

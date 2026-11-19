@@ -197,6 +197,8 @@ const early = open(await new Client(endpoint).joinById(lh.roomId, { name: "Early
 check(await waitFor(() => !!pl(lh, early.sessionId) && st(lh).phase === "waiting"), "joined the waiting lobby");
 check(!flag(lh, early.sessionId, NET_FLAG.pending) && flag(lh, early.sessionId, NET_FLAG.alive), "pickTeam ignored while waiting (normal lobby member)");
 check(teamIndex(pl(lh, early.sessionId)?.color ?? 0) >= 0, "dealt onto a team");
+early.send(Msg.Ready, { ready: true });
+await sleep(150);
 lh.send(Msg.Start);
 check(await waitFor(() => st(lh).phase === "live"), "host starts");
 const mid = open(await new Client(endpoint).joinById(lh.roomId, { name: "Mid", loadout, pickTeam: true }));

@@ -143,7 +143,6 @@ export class SettingsPanel {
             "Input modes",
           row("Toggle crouch", toggle(d.toggleCrouch, (v) => this.set((s) => (s.toggleCrouch = v)), "Toggle crouch"), "Press once instead of holding"),
           row("Toggle aim", toggle(d.toggleAds, (v) => this.set((s) => (s.toggleAds = v)), "Toggle aim")),
-          row("Toggle sprint", toggle(d.toggleSprint, (v) => this.set((s) => (s.toggleSprint = v)), "Toggle sprint")),
           ),
           card(
             "Comfort & HUD",

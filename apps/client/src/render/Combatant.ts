@@ -9,6 +9,8 @@ export interface Combatant {
   readonly muzzleWorld: THREE.Vector3;
   update(p: PlayerSnapshot, pos: THREE.Vector3, yaw: number, pitch: number, dt: number): void;
   onShot(): void;
+  /** A bullet landed: flinch away from (fromX, fromZ); `lethal` knocks the body back as it falls. */
+  onHit?(fromX: number, fromZ: number, amount: number, headshot: boolean, lethal: boolean): void;
   /** Team identification rim (rigged operators; absent on the procedural fallback). */
   setHighlight?(color: number, strength: number): void;
   dispose(): void;

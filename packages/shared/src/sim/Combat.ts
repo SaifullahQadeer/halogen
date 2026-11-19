@@ -11,7 +11,19 @@ export interface HitboxPose {
   z: number;
   crouch: number;
   alive: boolean;
+  /** Horizontal velocity: a running operator leans, so the head hitbox drops and moves forward. */
+  vx?: number;
+  vz?: number;
 }
+
+/**
+ * Running pose (measured on the rigged operator's run/sprint clips): the head centre sits
+ * ~13 cm lower and ~7 cm further along the movement direction than when standing still.
+ * Full effect from 4 m/s; none while crouched (the crouch heights already cover it).
+ */
+export const RUN_HEAD_DROP = 0.13;
+export const RUN_HEAD_FORWARD = 0.07;
+const RUN_FULL_SPEED = 4;
 
 /** Ring buffer of hitbox poses per tick, used for lag compensation. */
 export class LagHistory {
@@ -24,7 +36,7 @@ export class LagHistory {
     f.tick = tick;
     f.poses.clear();
     for (const p of players) {
-      f.poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, crouch: p.crouch, alive: p.alive });
+      f.poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, crouch: p.crouch, alive: p.alive, vx: p.vel.x, vz: p.vel.z });
     }
   }
   get(tick: number, id: string): HitboxPose | undefined {
@@ -64,9 +76,13 @@ export const hitTestPose = (
   if (px * px + py * py + pz * pz > 2.0 * 2.0) return null;
 
   const c = pose.crouch;
-  headC.x = pose.x;
-  headC.y = pose.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c;
-  headC.z = pose.z;
+  const vx = pose.vx ?? 0,
+    vz = pose.vz ?? 0;
+  const sp = Math.hypot(vx, vz);
+  const run = Math.min(1, sp / RUN_FULL_SPEED) * (1 - c);
+  headC.x = pose.x + (sp > 1e-3 ? (vx / sp) * RUN_HEAD_FORWARD * run : 0);
+  headC.y = pose.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c - RUN_HEAD_DROP * run;
+  headC.z = pose.z + (sp > 1e-3 ? (vz / sp) * RUN_HEAD_FORWARD * run : 0);
   const ht = raySphere(o, d, headC, HITBOX.headRadius, maxT);
   const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c;
   const bt = rayVerticalCapsule(o, d, pose.x, pose.z, pose.y + HITBOX.bodyBottom, pose.y + top, HITBOX.bodyRadius, maxT);

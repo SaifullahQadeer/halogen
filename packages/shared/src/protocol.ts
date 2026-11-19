@@ -11,6 +11,8 @@ export const Btn = {
   Reload: 1 << 5,
   /** Cycle the weapon's fire mode (edge-triggered). */
   FireMode: 1 << 6,
+  /** Slide dash (edge-triggered, Shift): a fast low glide from a run. */
+  Slide: 1 << 7,
 } as const;
 
 /**
@@ -218,6 +220,8 @@ export const Msg = {
   Deploy: "dp",
   /** C→S { player: string, team: 0 | 1 } — host moves a player to a team (team mode, phase "waiting" only) */
   AssignTeam: "at",
+  /** C→S { ready: boolean } — a group member is ready (phase "waiting"); the host's Start needs every member ready */
+  Ready: "rd",
 } as const;
 
 /** Client → server input batch (last N commands, redundancy against drops). */

@@ -36,6 +36,8 @@ export const NetPlayer = schema(
     acc: t.uint8(),
     /** Server-measured round trip (ms); 0 for bots. */
     ping: t.uint16(),
+    /** Group lobby (phase "waiting"): this member pressed Ready. */
+    ready: t.boolean(),
   },
   "NetPlayer",
 );

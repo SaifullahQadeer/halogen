@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import {
   Btn,
+  HITBOX,
   PLAYER,
   TEAM_NAMES,
   TICK_DT,
   WEAPONS,
   teamIndex,
   hitTestPose,
+  RUN_HEAD_DROP,
+  RUN_HEAD_FORWARD,
   lerp,
   lerpAngle,
   type GameEvent,
@@ -23,7 +26,7 @@ import type { Input } from "../core/Input";
 import { verticalFov, type Action, type Quality, type Settings } from "../core/Settings";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import type { SurfaceKind } from "../render/Effects";
-import type { GameRenderer } from "../render/GameRenderer";
+import { FX_LAYER, type GameRenderer } from "../render/GameRenderer";
 import type { Session } from "../session/Session";
 import { DamageNumbers } from "../ui/DamageNumbers";
 import { Nameplates } from "../ui/Nameplates";
@@ -92,6 +95,14 @@ export class ClientGame {
   private adsToggled = false;
   private crouchToggled = false;
   private sprintToggled = false;
+  /** Third-person: the local operator's body, eased camera distance and the aim sent to the sim. */
+  private selfAvatar: Combatant | null = null;
+  private selfAvatarColor = -1;
+  private tpDist = 2.6;
+  private tpBlend = 0;
+  private aimYaw = 0;
+  private aimPitch = 0;
+  private aimCorrected = false;
   private paused = false;
   private started = false;
   private ended = false;
@@ -275,7 +286,53 @@ export class ClientGame {
         this.pitch = pitch;
       },
       view: () => ({ yaw: this.yaw, pitch: this.pitch, fps: this.fpsSmoothed }),
+      /** Wireframe hit areas over every remote player (what bullets test against). */
+      hitboxes: (on = true) => {
+        this.hitboxViz?.removeFromParent();
+        this.hitboxViz = null;
+        if (!on) return;
+        this.hitboxViz = new THREE.Group();
+        this.hitboxViz.layers.set(FX_LAYER);
+        this.gfx.scene.add(this.hitboxViz);
+      },
     };
+  }
+
+  /** Dev: wireframe hitboxes (head sphere + body capsule) at each remote player's render pose. */
+  private hitboxViz: THREE.Group | null = null;
+  private updateHitboxViz(alpha: number) {
+    const g = this.hitboxViz;
+    if (!g) return;
+    const mat = (c: number) => new THREE.MeshBasicMaterial({ color: c, wireframe: true, depthTest: false, transparent: true, opacity: 0.8 });
+    let n = 0;
+    for (const p of this.cur.players) {
+      if (p.id === this.session.localId || !p.alive || p.pending) continue;
+      const ip = this.interpPlayer(p.id, alpha);
+      if (!ip) continue;
+      let head = g.children[n * 2] as THREE.Mesh | undefined;
+      let body = g.children[n * 2 + 1] as THREE.Mesh | undefined;
+      if (!head || !body) {
+        head = new THREE.Mesh(new THREE.SphereGeometry(HITBOX.headRadius, 10, 8), mat(0xffd000));
+        body = new THREE.Mesh(new THREE.CylinderGeometry(HITBOX.bodyRadius, HITBOX.bodyRadius, 1, 12, 1, true), mat(0x00e0ff));
+        for (const m of [head, body]) {
+          m.layers.set(FX_LAYER);
+          m.renderOrder = 10;
+          g.add(m);
+        }
+      }
+      const c = ip.crouch;
+      const sp = Math.hypot(p.vel.x, p.vel.z);
+      const run = Math.min(1, sp / 4) * (1 - c);
+      const fx = sp > 1e-3 ? (p.vel.x / sp) * RUN_HEAD_FORWARD * run : 0;
+      const fz = sp > 1e-3 ? (p.vel.z / sp) * RUN_HEAD_FORWARD * run : 0;
+      head.position.set(ip.pos.x + fx, ip.pos.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c - RUN_HEAD_DROP * run, ip.pos.z + fz);
+      const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c;
+      body.scale.set(1, top - HITBOX.bodyBottom, 1);
+      body.position.set(ip.pos.x, ip.pos.y + (HITBOX.bodyBottom + top) / 2, ip.pos.z);
+      head.visible = body.visible = true;
+      n++;
+    }
+    for (let i = n * 2; i < g.children.length; i++) g.children[i].visible = false;
   }
 
   private onLockChange(locked: boolean) {
@@ -481,6 +538,10 @@ export class ClientGame {
       case "jump":
         this.crouchToggled = false;
         break;
+      case "view":
+        this.settings.update((s) => (s.thirdPerson = !s.thirdPerson));
+        this.hud.info(this.settings.data.thirdPerson ? "Third-person camera" : "First-person camera");
+        break;
     }
   }
 
@@ -496,7 +557,8 @@ export class ClientGame {
     if (d.toggleAds ? this.adsToggled : i.isDown("ads")) buttons |= Btn.Ads;
     if (on("jump")) buttons |= Btn.Jump;
     if (d.toggleCrouch ? this.crouchToggled || on("crouch") : on("crouch")) buttons |= Btn.Crouch;
-    if (d.toggleSprint ? this.sprintToggled : i.isDown("sprint")) buttons |= Btn.Sprint;
+    // Shift = slide dash (running is already full speed; the sim takes the press edge).
+    if (i.isDown("sprint")) buttons |= Btn.Slide;
     if (on("reload")) buttons |= Btn.Reload;
     if (on("fireMode")) buttons |= Btn.FireMode;
     if (!this.input.enabled) buttons = 0;
@@ -504,8 +566,8 @@ export class ClientGame {
       seq: ++this.seq,
       moveX: this.input.enabled ? moveX : 0,
       moveZ: this.input.enabled ? moveZ : 0,
-      yaw: this.yaw,
-      pitch: this.pitch,
+      yaw: this.aimCorrected ? this.aimYaw : this.yaw,
+      pitch: this.aimCorrected ? this.aimPitch : this.pitch,
       buttons,
       slot: this.slot,
       viewTick: this.cur.tick,
@@ -757,6 +819,7 @@ export class ClientGame {
       this.recoilCompY = within(this.recoilCompY, this.viewRecoilY);
       cam.rotation.set(this.pitch + this.viewRecoilP, this.yaw + this.viewRecoilY, (nx - ny) * sh * 0.01);
       this.deathTime = 0;
+      this.thirdPersonCamera(dt, ads, w.scoped);
     } else {
       // Death cam: rise above the body and track the killer.
       this.recoilCompP = this.recoilCompY = 0;
@@ -782,6 +845,7 @@ export class ClientGame {
     }
 
     // Avatars.
+    this.updateSelfAvatar(me, local.pos, dt, pending);
     for (const p of this.cur.players) {
       // Pending players (picking a team) are parked out of the match: no body.
       if (p.id === this.session.localId || p.pending) continue;
@@ -897,13 +961,14 @@ export class ClientGame {
         net: this.session.netStats?.() ?? null,
         target: me.alive && !pending ? this.findTarget(alpha) : null,
         scoped,
-        ads: me.alive && !pending ? ads : 0,
-        crosshairVisible: me.alive && !pending && ads < 0.5 && !me.sprinting,
+        ads: me.alive && !pending && !this.gfx.thirdPerson ? ads : 0,
+        crosshairVisible: me.alive && !pending && (this.gfx.thirdPerson || ads < 0.5) && !me.sprinting,
         view: { x: cam.position.x, z: cam.position.z, yaw: this.yaw },
       },
       dt,
     );
     this.plates.update(dt, cam, this.cur, me, window.innerWidth, window.innerHeight, scoped);
+    this.updateHitboxViz(alpha);
     this.updateAssist(dt, me, alpha);
     if (d.minimap && !pending) {
       let n = 0;
@@ -930,6 +995,88 @@ export class ClientGame {
     const waiting = this.cur.phase === "waiting";
     if (waiting && this.lobby && this.overlay === this.lobby.el) this.lobby.update(this.cur);
     toggleClass(this.lobbyBanner, "hidden", !waiting || this.overlay !== null);
+  }
+
+  /**
+   * Over-the-shoulder camera: from the first-person eye pose already set on the camera,
+   * back off 2.6 m (1.4 m aiming) and 0.55 m right, pulled in front of walls. Scoped
+   * aiming blends back into first person for the scope. The shot still starts at the
+   * eye, so the aim sent to the sim is re-pointed from the eye at whatever the
+   * crosshair ray covers (no parallax miss at short range, no double recoil).
+   */
+  private thirdPersonCamera(dt: number, ads: number, scoped: boolean) {
+    const cam = this.gfx.camera;
+    // Aiming down sights (any gun) goes to first person: the sight / scope lines up exactly
+    // with the shot, and the over-the-shoulder view never shows a half-way camera.
+    void scoped;
+    const want = this.settings.data.thirdPerson && ads < 0.25 ? 1 : 0;
+    this.tpBlend += (want - this.tpBlend) * (1 - Math.exp(-dt * 22));
+    if (this.tpBlend < 0.01 && want === 0) this.tpBlend = 0;
+    const tp = this.tpBlend;
+    this.gfx.thirdPerson = tp > 0.5;
+    this.aimCorrected = false;
+    if (tp <= 0) return;
+    const eye = tmpV.copy(cam.position);
+    // Camera axes from mouse aim + view recoil (what the player sees).
+    const q = cam.quaternion;
+    const fwd = tmpV2.set(0, 0, -1).applyQuaternion(q);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const distWant = 3.2;
+    const pivot = new THREE.Vector3().copy(eye).addScaledVector(right, 0.6 * tp).add(new THREE.Vector3(0, 0.32 * tp, 0));
+    // Keep the camera in front of walls between the shoulder and its spot.
+    const back = new THREE.Vector3().copy(fwd).negate();
+    const hit = this.session.physics.castRay({ x: pivot.x, y: pivot.y, z: pivot.z }, { x: back.x, y: back.y, z: back.z }, distWant + 0.3);
+    const free = hit ? Math.max(0.35, hit.toi - 0.3) : distWant;
+    const target = Math.min(distWant, free) * tp;
+    // Pull in at once (no clipping), ease back out.
+    this.tpDist = target < this.tpDist ? target : this.tpDist + (target - this.tpDist) * (1 - Math.exp(-dt * 6));
+    cam.position.copy(pivot).addScaledVector(back, this.tpDist);
+
+    // Aim correction: what does the centre ray (mouse aim, no recoil) hit?
+    const aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+    const o = { x: cam.position.x, y: cam.position.y, z: cam.position.z };
+    const dirv = { x: aimDir.x, y: aimDir.y, z: aimDir.z };
+    const mapHit = this.session.physics.castRay(o, dirv, 250);
+    let best = mapHit ? mapHit.toi : 250;
+    for (const p of this.cur.players) {
+      if (p.id === this.session.localId || !p.alive || p.pending) continue;
+      const ip = this.interpCache.get(p.id);
+      if (!ip) continue;
+      const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true, vx: p.vel.x, vz: p.vel.z }, o, dirv, best);
+      if (r && r.t < best) best = r.t;
+    }
+    const T = new THREE.Vector3(o.x, o.y, o.z).addScaledVector(aimDir, best);
+    const dx = T.x - eye.x,
+      dy = T.y - eye.y,
+      dz = T.z - eye.z;
+    const horiz = Math.hypot(dx, dz);
+    if (horiz > 0.8) {
+      this.aimYaw = Math.atan2(-dx, -dz);
+      this.aimPitch = THREE.MathUtils.clamp(Math.atan2(dy, horiz), -1.53, 1.53);
+      // Never swing the aim far from the mouse (e.g. the ray grazing a nearby edge).
+      const dyaw = Math.atan2(Math.sin(this.aimYaw - this.yaw), Math.cos(this.aimYaw - this.yaw));
+      if (Math.abs(dyaw) < 0.35 && Math.abs(this.aimPitch - this.pitch) < 0.35) this.aimCorrected = true;
+    }
+  }
+
+  /** Your own operator, drawn in third person (built lazily, rebuilt on a team colour change). */
+  private updateSelfAvatar(me: PlayerSnapshot, pos: THREE.Vector3, dt: number, pending: boolean) {
+    // Hidden once the camera is near the eye (it would sit inside the body and show a floating gun).
+    const show = this.tpBlend > 0.6 && me.alive && !pending;
+    if (this.selfAvatar && (me.color !== this.selfAvatarColor || !show)) {
+      if (me.color !== this.selfAvatarColor || !me.alive) {
+        this.selfAvatar.dispose();
+        this.selfAvatar = null;
+      } else this.selfAvatar.root.visible = false;
+    }
+    if (!show) return;
+    if (!this.selfAvatar) {
+      this.selfAvatar = createCombatant(`${me.id}-self`, me.color);
+      this.selfAvatarColor = me.color;
+      this.gfx.scene.add(this.selfAvatar.root);
+    }
+    this.selfAvatar.root.visible = true;
+    this.selfAvatar.update(me, pos, this.yaw, this.pitch, dt);
   }
 
   /** Aim-assist friction now applied to mouse look (0 = none). */
@@ -995,7 +1142,7 @@ export class ClientGame {
       // Teammates have nameplates; the crosshair tag is for enemies.
       if (me && this.cur.mode !== "ffa" && p.color === me.color) continue;
       const ip = this.interpPlayer(p.id, alpha)!;
-      const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true }, o, dir, best);
+      const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true, vx: p.vel.x, vz: p.vel.z }, o, dir, best);
       if (r && r.t < best) {
         best = r.t;
         target = p;
@@ -1016,7 +1163,17 @@ export class ClientGame {
           const from = new THREE.Vector3();
           const cam = this.gfx.camera;
           cam.getWorldDirection(tmpV2);
-          if (local) {
+          if (local && this.gfx.thirdPerson && this.selfAvatar) {
+            this.lastShotAt = this.clock;
+            this.gfx.viewmodel?.onShot();
+            this.selfAvatar.onShot();
+            from.copy(this.selfAvatar.muzzleWorld);
+            this.audio.shot(e.weapon, null);
+            if (e.weapon === "breaker" || e.weapon === "lance") this.audio.pump(e.weapon);
+            fx.muzzleFlash(from, e.weapon === "breaker" || e.weapon === "ravager" ? 1.4 : 1, true);
+            fx.muzzleSmoke(from, tmpV2, e.weapon === "breaker" ? 2 : e.weapon === "ravager" ? 1.6 : 0.6);
+            this.queueShell(from, e.weapon, e.weapon === "breaker" ? 0.33 : e.weapon === "lance" ? 0.45 : 0, false);
+          } else if (local) {
             this.lastShotAt = this.clock;
             const vm = this.gfx.viewmodel!;
             vm.onShot();
@@ -1090,6 +1247,8 @@ export class ClientGame {
             }
             this.dmgNums.add(e.victim, tmpV, e.amount, e.headshot, e.health <= 0);
           }
+          // Visible hit reaction on the body that was hit (your own operator too, in third person).
+          (e.victim === lid ? this.selfAvatar : this.avatars.get(e.victim))?.onHit?.(e.from.x, e.from.z, e.amount, e.headshot, e.health <= 0);
           if (e.victim === lid) {
             this.hud.damageFrom(e.from.x, e.from.z, e.amount);
             this.audio.hurt(e.amount);
@@ -1248,6 +1407,9 @@ export class ClientGame {
     this.input.enabled = false;
     this.input.exitLock();
     for (const av of this.avatars.values()) av.dispose();
+    this.selfAvatar?.dispose();
+    this.selfAvatar = null;
+    this.gfx.thirdPerson = false;
     this.avatars.clear();
     this.plates.dispose();
     this.gfx.effects.clear();

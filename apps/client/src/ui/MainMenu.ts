@@ -28,13 +28,21 @@ interface GroupState {
   phase?: string;
   hostId?: string;
   mode?: string;
-  players?: { forEach(cb: (p: { name: string; color: number; isBot: boolean }, id: string) => void): void };
+  mapId?: string;
+  botFill?: number;
+  botDifficulty?: string;
+  killLimit?: number;
+  timeLimit?: number;
+  players?: { forEach(cb: (p: { name: string; color: number; isBot: boolean; ready?: boolean }, id: string) => void): void };
 }
 interface GroupMember {
   id: string;
   name: string;
   color: number;
+  ready: boolean;
 }
+
+const DIFF_NAME: Record<string, string> = { easy: "Recruit", normal: "Veteran", hard: "Elite" };
 
 const MODES: { id: MatchMode; name: string; sub: string; icon: string }[] = [
   { id: "tdm", name: "Team Deathmatch", sub: "Eliminate the enemy team", icon: "team" },
@@ -131,7 +139,7 @@ export class MainMenu {
           "div",
           { class: "keys" },
           h("span", null, `${bindingLabel(binds.forward)}${bindingLabel(binds.left)}${bindingLabel(binds.back)}${bindingLabel(binds.right)} move`),
-          h("span", null, `${bindingLabel(binds.sprint)} sprint`),
+          h("span", null, `${bindingLabel(binds.sprint)} slide`),
           h("span", null, `${bindingLabel(binds.crouch)} crouch / slide`),
           h("span", null, "Esc pause"),
         ),
@@ -150,7 +158,12 @@ export class MainMenu {
       this.renderStatus();
     });
     this.unsubInvite = online.onInvite((i) => this.showInvite(i));
-    this.pingTimer = window.setInterval(() => void this.measurePing(), 8000);
+    this.pingTimer = window.setInterval(() => {
+      void this.measurePing();
+      // Lost or never reached the server (restart, Wi-Fi drop): keep retrying while Home is open.
+      const st = this.online.status;
+      if (this.section === "play" && !this.group && (st === "error" || st === "idle")) void this.online.connect(this.settings.data.serverUrl);
+    }, 5000);
     // Join the lobby channel in the background: players online and group invites.
     if (online.status !== "online" && online.status !== "connecting") void online.connect(settings.data.serverUrl);
   }
@@ -279,19 +292,34 @@ export class MainMenu {
     const st = (this.group?.state ?? {}) as GroupState;
     const members: GroupMember[] = [];
     st.players?.forEach((p, id) => {
-      if (!p.isBot) members.push({ id, name: p.name, color: p.color });
+      if (!p.isBot) members.push({ id, name: p.name, color: p.color, ready: !!p.ready });
     });
-    return { st, members, hostId: st.hostId ?? "", isHost: !!this.group && st.hostId === this.group.sessionId, mode: st.mode === "ffa" ? "ffa" : "tdm" };
+    const hostId = st.hostId ?? "";
+    const others = members.filter((m) => m.id !== hostId);
+    return {
+      st,
+      members,
+      hostId,
+      isHost: !!this.group && hostId === this.group.sessionId,
+      mode: st.mode === "ffa" ? "ffa" : "tdm",
+      meReady: !!members.find((m) => m.id === this.group?.sessionId)?.ready,
+      readyCount: others.filter((m) => m.ready).length,
+      memberCount: others.length,
+    };
   }
 
   /** State patches arrive ~20 times a second: rebuild only when the roster or host changed. */
   private renderGroupIfChanged() {
     const g = this.groupState();
-    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color])]);
+    const st = g.st;
+    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color, m.ready]), st.mapId, st.botFill, st.botDifficulty, st.killLimit, st.timeLimit]);
     if (key === this.groupKey) return;
+    const hostChanged = this.groupKey ? JSON.parse(this.groupKey)[0] !== g.hostId : true;
     this.groupKey = key;
     this.renderSide();
     this.renderStatus();
+    // Members see the host's settings (read-only); a host change swaps the left panel too.
+    if (this.section === "play" && (!g.isHost || hostChanged)) this.renderLeft();
   }
 
   /** Host: send the Game modes panel's options to the waiting group. */
@@ -319,8 +347,13 @@ export class MainMenu {
         "div",
         { class: `lb-row member${you ? " me" : ""}` },
         h("div", { class: "lb-avatar sm", style: `border-color:${hex(m.color)}` }, h("span", null, m.name.slice(0, 1).toUpperCase())),
-        h("div", { class: "lb-who" }, h("b", null, host ? icon("crown", "ic crown") : null, m.name), h("small", null, you ? "You" : host ? "Host" : "Member")),
-        g.mode === "tdm" && (g.isHost || you)
+        h(
+          "div",
+          { class: "lb-who" },
+          h("b", null, host ? icon("crown", "ic crown") : null, m.name),
+          host ? h("small", null, you ? "You · Host" : "Host") : h("small", { class: m.ready ? "rdy on" : "rdy" }, m.ready ? "Ready" : "Not ready"),
+        ),
+        g.mode === "tdm" && g.isHost
           ? h(
               "button",
               {
@@ -348,7 +381,8 @@ export class MainMenu {
       }
     } else lists.push(h("div", { class: "lb-team ffa" }, h("div", { class: "lb-team-head" }, h("b", null, "Players"), h("span", null, String(g.members.length))), ...g.members.map(row)));
 
-    const free = o.subscribed ? o.presence.filter((p) => p.id !== o.selfId && !p.group) : [];
+    // Inviting is the host's job (members just see the roster).
+    const free = o.subscribed && g.isHost ? o.presence.filter((p) => p.id !== o.selfId && !p.group) : [];
     const invites = free.slice(0, 4).map((p) => {
       const sent = this.invitedIds.has(`${room.roomId}:${p.id}`);
       return h(
@@ -376,8 +410,7 @@ export class MainMenu {
       h("div", { class: "lb-head" }, h("h3", null, "Your group"), h("span", { class: `lb-vis${priv ? "" : " pub"}` }, priv ? "Private" : "Public")),
       h("div", { class: "lb-codeline" }, h("span", null, "Code"), copyRow(room.roomId, "Group code", "lb-code-copy")),
       h("div", { class: `lb-teams${g.mode === "ffa" ? " ffa" : ""}` }, ...lists),
-      h("div", { class: "lb-sub" }, h("span", null, "Invite players"), links.lan ? h("small", { attrs: { title: displayUrl(links.lan) } }, "Same Wi-Fi: " + displayUrl(links.lan).replace(/^https?:\/\//, "")) : null),
-      h("div", { class: "lb-list" }, ...(invites.length ? invites : [h("div", { class: "lb-row empty static" }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, o.subscribed ? "Nobody else online · share the code" : "Share the code"))])),
+      h("div", { class: "lb-invites" }, g.isHost ? h("div", { class: "lb-sub" }, h("span", null, "Invite players"), links.lan ? h("small", { attrs: { title: displayUrl(links.lan) } }, "Same Wi-Fi: " + displayUrl(links.lan).replace(/^https?:\/\//, "")) : null) : null, g.isHost ? h("div", { class: "lb-list" }, ...(invites.length ? invites : [h("div", { class: "lb-row empty static" }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, o.subscribed ? "Nobody else online · share the code" : "Share the code"))])) : null),
       h("div", { class: "lb-actions" }, h("button", { class: "btn danger lb-leave", attrs: { type: "button" }, onclick: () => this.leaveGroup() }, "Leave group"), this.error ? h("div", { class: "lb-error" }, this.error) : null),
     );
   }
@@ -481,8 +514,40 @@ export class MainMenu {
           ),
         );
       }
-      for (const p of others.filter((x) => x.group).slice(0, 2)) {
-        rows.push(h("div", { class: "lb-row player busy" }, h("div", { class: "lb-avatar sm" }, h("span", null, p.name.slice(0, 1).toUpperCase())), h("div", { class: "lb-who" }, h("b", null, p.name), h("small", { class: "muted-s" }, "In a group"))));
+      // Friends already in a group: public groups are listed, so they can be joined directly;
+      // a private group needs its host's invite (or the code).
+      for (const p of others.filter((x) => x.group).slice(0, 3)) {
+        const listed = !!p.group && o.rooms.has(p.group);
+        rows.push(
+          h(
+            "div",
+            { class: `lb-row player${listed ? "" : " busy"}` },
+            h("div", { class: "lb-avatar sm" }, h("span", null, p.name.slice(0, 1).toUpperCase()), h("i", { class: "online" })),
+            h("div", { class: "lb-who" }, h("b", null, p.name), h("small", { class: "muted-s" }, listed ? "In a public group" : "In a private group")),
+            listed
+              ? h("button", { class: "btn small primary", attrs: { type: "button", disabled: !!this.busy }, onclick: () => this.joinGroup(p.group!) }, "Join")
+              : h("span", { class: "lb-tag" }, "Private"),
+          ),
+        );
+      }
+      // Players already in a running match (they leave the menu channel while playing): from the
+      // arena listing's member names, with a Join that lands on that match's team pick.
+      let inMatch = 0;
+      for (const r of o.rooms.values()) {
+        if (r.meta?.phase !== "live" || r.locked || r.clients >= r.maxClients) continue;
+        for (const m of r.meta.members ?? []) {
+          if (inMatch >= 4) break;
+          inMatch++;
+          rows.push(
+            h(
+              "div",
+              { class: "lb-row player" },
+              h("div", { class: "lb-avatar sm", style: `border-color:${hex(m.color)}` }, h("span", null, m.name.slice(0, 1).toUpperCase())),
+              h("div", { class: "lb-who" }, h("b", null, m.name), h("small", { class: "muted-s" }, `In match · ${MAPS[r.meta.mapId]?.name ?? "Arena"} · ${r.clients}/${r.maxClients}`)),
+              h("button", { class: "btn small primary", attrs: { type: "button", disabled: !!this.busy, title: "Join their match" }, onclick: () => this.joinGroup(r.roomId) }, "Join"),
+            ),
+          );
+        }
       }
       if (!rows.length) rows.push(h("div", { class: "lb-row empty static" }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, "Nobody else online yet")));
     } else {
@@ -579,24 +644,44 @@ export class MainMenu {
       this.cta.append(
         h("div", { class: "server-bar" }, h("span", { class: "server-pick static" }, icon("users"), h("span", null, `Group · ${g.members.length} player${g.members.length === 1 ? "" : "s"}`)), h("span", { class: "server-ping" }, "Online")),
         g.isHost
-          ? h(
+          ? g.readyCount < g.memberCount
+            ? h("button", { class: "btn play-big waiting", attrs: { type: "button", disabled: true } }, h("span", { class: "spinner" }), h("span", null, `Ready ${g.readyCount} / ${g.memberCount}`))
+            : h(
+                "button",
+                {
+                  class: "btn play-big",
+                  attrs: { type: "button" },
+                  onclick: (e: Event) => {
+                    const b = e.currentTarget as HTMLButtonElement;
+                    b.disabled = true;
+                    b.lastElementChild!.textContent = "Starting…";
+                    this.pushGroupSettings();
+                    room.send(Msg.Start);
+                  },
+                },
+                icon("play", "ic play"),
+                h("span", null, "Start match"),
+              )
+          : h(
               "button",
               {
-                class: "btn play-big",
+                class: `btn play-big${g.meReady ? " is-ready" : ""}`,
                 attrs: { type: "button" },
-                onclick: (e: Event) => {
-                  const b = e.currentTarget as HTMLButtonElement;
-                  b.disabled = true;
-                  b.lastElementChild!.textContent = "Starting…";
-                  this.pushGroupSettings();
-                  room.send(Msg.Start);
-                },
+                onclick: () => room.send(Msg.Ready, { ready: !g.meReady }),
               },
-              icon("play", "ic play"),
-              h("span", null, "Start match"),
-            )
-          : h("button", { class: "btn play-big waiting", attrs: { type: "button", disabled: true } }, h("span", { class: "spinner" }), h("span", null, "Waiting for host")),
-        h("div", { class: "cta-line" }, `${g.mode === "tdm" ? "Team deathmatch" : "Free-for-all"} · ${MAPS[m.mapId]?.name ?? ""} · host starts the match for everyone`),
+              h("span", null, g.meReady ? "Ready ✓" : "Ready up"),
+            ),
+        h(
+          "div",
+          { class: "cta-line" },
+          g.isHost
+            ? g.memberCount === 0
+              ? "Invite players, or start with bots only"
+              : `${g.readyCount} of ${g.memberCount} member${g.memberCount === 1 ? "" : "s"} ready`
+            : g.meReady
+              ? "You're ready · press again to cancel · the host starts the match"
+              : "Press Ready up when you're set",
+        ),
       );
       return;
     }
@@ -674,7 +759,7 @@ export class MainMenu {
     void this.panel.offsetWidth;
     this.panel.style.animation = "";
     if (s === "play") {
-      this.panel.append(this.playPanel());
+      this.renderLeft();
       this.renderSide();
       this.renderStatus();
     } else if (s === "loadout") this.panel.append(this.loadoutPanel());
@@ -682,6 +767,48 @@ export class MainMenu {
   }
 
   // ── Left column: game modes, match options, featured map ──────────
+
+  /** Host / solo: the editable Game modes panel. Group member: the host's settings, read-only. */
+  private renderLeft() {
+    clear(this.panel);
+    const g = this.group ? this.groupState() : null;
+    this.panel.append(g && !g.isHost ? this.memberPanel(g.st) : this.playPanel());
+  }
+
+  private memberPanel(st: GroupState) {
+    const map = MAPS[st.mapId ?? ""];
+    const row = (k: string, v: string) => h("div", { class: "ms-row" }, h("span", null, k), h("b", null, v));
+    const bots = st.botFill ?? 0;
+    const time = st.timeLimit ?? 0;
+    return h(
+      "div",
+      { class: "play-col" },
+      h(
+        "section",
+        { class: "lp-card modes" },
+        h("h3", { class: "lp-title" }, "Match settings · set by host"),
+        h(
+          "div",
+          { class: "ms-list" },
+          row("Mode", st.mode === "ffa" ? "Free For All" : "Team Deathmatch"),
+          row("Map", map?.name ?? "—"),
+          row("Bots", bots > 0 ? `${bots} · ${DIFF_NAME[st.botDifficulty ?? ""] ?? ""}` : "Off"),
+          row("Kill limit", String(st.killLimit ?? "—")),
+          row("Time limit", time > 0 ? `${Math.round(time / 60)} min` : "None"),
+        ),
+        h("p", { class: "ms-hint" }, "Only the host can change these. Press Ready up when you're set."),
+      ),
+      map
+        ? h(
+            "section",
+            { class: "map-feature" },
+            h("img", { class: "mf-shot", attrs: { src: `${import.meta.env.BASE_URL}maps/${map.id}.jpg`, alt: `${map.name} preview` }, onerror: (e: Event) => ((e.target as HTMLImageElement).src = mapPlan(map)) }),
+            h("span", { class: "mf-tag" }, "Map"),
+            h("div", { class: "mf-info" }, h("b", null, map.name), h("small", null, map.tagline)),
+          )
+        : null,
+    );
+  }
 
   private playPanel() {
     const m = this.settings.data.match;
@@ -706,7 +833,7 @@ export class MainMenu {
     const options = h(
       "div",
       { class: "mode-options" },
-      slider({ label: "Bots", min: 1, max: MAX_PLAYERS - 1, step: 1, value: m.botCount, onInput: (v) => setMatch((x) => (x.botCount = v)) }),
+      slider({ label: "Bots", min: 0, max: MAX_PLAYERS - 1, step: 1, value: m.botCount, format: (v) => (v === 0 ? "Off" : String(v)), onInput: (v) => setMatch((x) => (x.botCount = v)) }),
       field(
         "Bot difficulty",
         segmented<BotDifficulty>({
@@ -746,7 +873,8 @@ export class MainMenu {
     const ids = Object.keys(MAPS);
     const card = h("section", { class: "map-feature" });
     const paint = () => {
-      const id = this.settings.data.match.mapId;
+      const inGroup = !!this.group;
+      const id = inGroup ? (this.groupState().st.mapId ?? this.settings.data.match.mapId) : this.settings.data.match.mapId;
       const mp = MAPS[id] ?? MAPS[ids[0]];
       const i = Math.max(0, ids.indexOf(mp.id));
       const step = (d: number) => {
@@ -764,8 +892,8 @@ export class MainMenu {
         h("span", { class: "mf-tag" }, "Map"),
         h("span", { class: "mf-count" }, `${i + 1} / ${ids.length}`),
         h("div", { class: "mf-info" }, h("b", null, mp.name), h("small", null, mp.tagline)),
-        h("button", { class: "mf-nav prev", attrs: { type: "button", "aria-label": "Previous map" }, onclick: () => step(-1) }, icon("chevronLeft")),
-        h("button", { class: "mf-nav next", attrs: { type: "button", "aria-label": "Next map" }, onclick: () => step(1) }, icon("chevron")),
+        inGroup ? h("span", { class: "mf-fixed" }, "Set by group") : h("button", { class: "mf-nav prev", attrs: { type: "button", "aria-label": "Previous map" }, onclick: () => step(-1) }, icon("chevronLeft")),
+        inGroup ? h("span") : h("button", { class: "mf-nav next", attrs: { type: "button", "aria-label": "Next map" }, onclick: () => step(1) }, icon("chevron")),
       );
     };
     paint();

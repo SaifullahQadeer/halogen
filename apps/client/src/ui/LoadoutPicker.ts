@@ -1,5 +1,6 @@
 import { PRIMARY_WEAPONS, WEAPONS, type Loadout, type WeaponId } from "@halogen/shared";
 import { FINISHES } from "../render/GunFinish";
+import { gunThumb } from "../render/GunThumbs";
 import { h } from "./dom";
 
 const STAT_LABELS: [keyof (typeof WEAPONS)["vanta"]["stats"], string][] = [
@@ -37,6 +38,8 @@ const finishRow = (id: () => WeaponId, fc: FinishControl, label: () => string) =
         onclick: () => {
           fc.set(id(), f.id);
           paint();
+          // Show the new finish on the weapon's picture(s) too.
+          for (const img of document.querySelectorAll<HTMLImageElement>(`img.w-shot[data-weapon="${id()}"]`)) void gunThumb(id(), f.id).then((src) => src && (img.src = src));
         },
       },
       h("i", { class: "fin-chip" }),
@@ -47,6 +50,16 @@ const finishRow = (id: () => WeaponId, fc: FinishControl, label: () => string) =
   }
   paint();
   return { el: h("div", { class: "fin-row" }, h("div", { class: "fin-head" }, title, name), sw), paint };
+};
+
+/** Picture of the gun (rendered from its 3D model, in its current finish); removed if unavailable. */
+const gunShot = (id: WeaponId, finish?: FinishControl) => {
+  const img = h("img", { class: "w-shot", attrs: { alt: "", draggable: "false", "data-weapon": id } });
+  void gunThumb(id, finish?.get(id) ?? "factory").then((src) => {
+    if (src) img.src = src;
+    else img.remove();
+  });
+  return img;
 };
 
 export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void, finish?: FinishControl) => {
@@ -70,6 +83,7 @@ export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void, 
           primaryFinish?.paint();
         },
       },
+      h("div", { class: "w-shot-wrap" }, gunShot(id, finish)),
       h("div", null, h("div", { class: "w-role" }, w.role), h("div", { class: "w-name" }, w.name)),
       h(
         "div",
@@ -95,7 +109,8 @@ export const loadoutPicker = (current: Loadout, onChange: (l: Loadout) => void, 
     h(
       "div",
       { class: "secondary-line" },
-      h("div", null, h("div", { class: "w-role", style: "font-size:11px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;font-weight:600" }, sec.role), h("div", { class: "display", style: "font-size:17px;font-weight:600" }, sec.name)),
+      h("div", { class: "w-shot-wrap sm" }, gunShot(value.secondary, finish)),
+      h("div", { style: "flex:1" }, h("div", { class: "w-role", style: "font-size:11px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;font-weight:600" }, sec.role), h("div", { class: "display", style: "font-size:17px;font-weight:600" }, sec.name)),
       h("span", { class: "tag teal" }, "Standard issue"),
     ),
     finish ? h("p", { class: "section-title" }, "Finish") : null,

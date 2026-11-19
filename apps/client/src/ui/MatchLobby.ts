@@ -19,6 +19,9 @@ export interface LobbyControls {
   setTeam?(team: 0 | 1): void;
   /** Host: move another player to a side. */
   assignTeam?(player: string, team: 0 | 1): void;
+  /** Member: ready / not ready (Start needs every member ready). */
+  setReady?(ready: boolean): void;
+  isReady?(id: string): boolean;
   /** Host: start the match. */
   startMatch?(): void;
   /** Host: change match settings while waiting. */
@@ -152,6 +155,7 @@ export class MatchLobby {
       rh = mixStr(rh, p.id);
       rh = mixStr(rh, p.name);
       rh = mix(rh, p.color);
+      rh = mix(rh, this.ctl.isReady?.(p.id) ? 1 : 0);
     }
     if (rh !== this.rosterHash) {
       this.rosterHash = rh;
@@ -268,7 +272,7 @@ export class MatchLobby {
       h("span", { class: "person-dot", style: `--c:${hex(p.color)}` }),
       h("b", null, p.name),
       you ? h("small", null, "you") : null,
-      host ? h("span", { class: "ml-host", attrs: { title: "Host" } }, h("i", { class: "ml-crown" }), "Host") : null,
+      host ? h("span", { class: "ml-host", attrs: { title: "Host" } }, h("i", { class: "ml-crown" }), "Host") : h("small", { class: this.ctl.isReady?.(p.id) ? "rdy on" : "rdy" }, this.ctl.isReady?.(p.id) ? "Ready" : "Not ready"),
       canMove
         ? h(
             "button",
@@ -359,7 +363,24 @@ export class MatchLobby {
         this.starting ? "Starting…" : "Start match",
       );
       const bots = snap.lobby?.botFill ?? 0;
-      this.startEl.append(btn, h("div", { class: "cta-line" }, bots > 0 ? `${bots} bots join at start, balanced across teams` : "No bots · humans only"));
+      const members = snap.players.filter((p) => !p.isBot && p.id !== snap.hostId);
+      const ready = members.filter((p) => this.ctl.isReady?.(p.id)).length;
+      const allReady = !this.ctl.isReady || ready === members.length;
+      if (!allReady) {
+        btn.setAttribute("disabled", "");
+        btn.textContent = `Ready ${ready} / ${members.length}`;
+      }
+      this.startEl.append(btn, h("div", { class: "cta-line" }, `${members.length ? `${ready}/${members.length} ready · ` : ""}${bots > 0 ? `${bots} bots join at start` : "No bots · humans only"}`));
+    } else if (this.ctl.setReady) {
+      const ready = !!this.ctl.isReady?.(this.ctl.localId);
+      this.startEl.append(
+        h(
+          "button",
+          { class: `btn large block deploy-big${ready ? " is-ready" : " primary"}`, attrs: { type: "button" }, onclick: () => this.ctl.setReady?.(!ready) },
+          ready ? "Ready ✓" : "Ready up",
+        ),
+        h("div", { class: "cta-line" }, ready ? `Waiting for ${this.hostName(snap)} to start…` : "The host can start once everyone is ready"),
+      );
     } else {
       this.startEl.append(h("div", { class: "ml-waiting" }, h("span", { class: "spinner" }), "Waiting for ", h("b", null, this.hostName(snap)), " to start…"));
     }

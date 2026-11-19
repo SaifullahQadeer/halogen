@@ -15,7 +15,8 @@ export type Action =
   | "primary"
   | "secondary"
   | "swap"
-  | "scoreboard";
+  | "scoreboard"
+  | "view";
 
 export const ACTION_LABELS: Record<Action, string> = {
   forward: "Move forward",
@@ -24,7 +25,8 @@ export const ACTION_LABELS: Record<Action, string> = {
   right: "Strafe right",
   jump: "Jump",
   crouch: "Crouch / slide",
-  sprint: "Sprint",
+  sprint: "Slide (dash)",
+  view: "Switch camera (1st / 3rd person)",
   fire: "Fire",
   ads: "Aim down sights",
   reload: "Reload",
@@ -43,6 +45,7 @@ export const DEFAULT_BINDINGS: Record<Action, string> = {
   jump: "Space",
   crouch: "KeyC",
   sprint: "ShiftLeft",
+  view: "KeyV",
   fire: "Mouse0",
   ads: "Mouse2",
   reload: "KeyR",
@@ -77,6 +80,8 @@ export interface SettingsData {
   /** Other players' tracer rounds (off by default). */
   tracers: boolean;
   showFps: boolean;
+  /** Over-the-shoulder camera showing your operator (V switches). */
+  thirdPerson: boolean;
   /** Radar in the top-left corner while playing. */
   minimap: boolean;
   /** Radar turns with you (forward = up); off = north up. */
@@ -132,6 +137,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   damageNumbers: true,
   tracers: false,
   showFps: false,
+  thirdPerson: true,
   minimap: true,
   minimapRotate: true,
   aimAssist: 0,

@@ -19,16 +19,16 @@ export const PLAYER = {
 } as const;
 
 export const MOVE = {
-  walkSpeed: 7.6,
+  walkSpeed: 10.2,
   sprintSpeed: 10.6,
-  crouchSpeed: 3.9,
-  adsSpeed: 5.0,
+  crouchSpeed: 4.4,
+  adsSpeed: 5.6,
   /**
    * Ground acceleration (~0.1 s to walk speed). With friction it also caps top speed at
    * groundAccel / friction (× wish/walk while sprinting), so it must stay above
    * walkSpeed × friction or the configured speeds are never reached.
    */
-  groundAccel: 72,
+  groundAccel: 100,
   airAccel: 14,
   friction: 8,
   gravity: 22,
@@ -36,7 +36,7 @@ export const MOVE = {
   /** Grace window after leaving ground in which a jump is still allowed. */
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
-  slideSpeed: 11.5,
+  slideSpeed: 15,
   slideDuration: 0.75,
   slideCooldown: 0.9,
   slideFriction: 2.2,
@@ -62,10 +62,10 @@ export const QUERY_MAP_ONLY = groups(GROUP_QUERY, GROUP_MAP);
  * 1.80 m operator model (helmeted head, plate-carrier torso).
  */
 export const HITBOX = {
-  headRadius: 0.165,
+  headRadius: 0.19,
   headOffsetStand: 1.66,
   headOffsetCrouch: 1.1,
-  bodyRadius: 0.3,
+  bodyRadius: 0.33,
   bodyBottom: 0.22,
   bodyTopStand: 1.36,
   bodyTopCrouch: 0.9,
