@@ -44,7 +44,6 @@ export class SimPlayer {
   damageLog = new Map<string, { dmg: number; time: number }>();
   // Weapons
   loadout: Loadout;
-  pendingLoadout: Loadout | null = null;
   weapons: [WeaponRuntime, WeaponRuntime];
   slot: WeaponSlot = 0;
   cooldown = 0;

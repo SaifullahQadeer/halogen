@@ -7,15 +7,16 @@ Builds apps/client/public/sounds from "The Free Firearm Sound Library"
 
 The library's "Prepared" files are 96 kHz / 24-bit stereo, two to four shots
 per file, recorded "near" (dry, close) and "mid" (more range) in front of the
-shooter. For every weapon except the Vanta (whose synthesized shot is kept):
+shooter. Every weapon has recordings (the synthesized Vanta shot stays as the automatic
+fallback, AudioEngine uses it until the files decode or if one is missing):
   - local takes (what the shooter hears) come from the near recordings,
   - remote takes (other players) from the mid recordings,
-each cut at its onset, high-passed, given a natural fade, loudness-matched to
-the synthesized Vanta (RMS over the first 50 ms, through a soft limiter, so a
-recorded shot sits next to the synthesized rifle) and encoded twice: Ogg
-Vorbis (sample-exact) and MP3 (for browsers without Vorbis).
-Mechanical action sounds found between shots (the Winchester Model 12's pump
-stroke) become reload/action foley. Writes manifest.json for AudioEngine.
+each cut at its onset, high-passed, given a natural fade, loudness-matched (RMS over the
+first 50 ms, through a soft limiter) to a per-gun level relative to the synthesized Vanta
+reference (PLAY below: sniper and shotguns loudest, then rifle, SMG, pistol) and encoded
+twice: Ogg Vorbis (sample-exact) and MP3 (for browsers without Vorbis). Where the limiter
+cannot reach the level, the script prints the REC_GAIN trim for AudioEngine.ts.
+Writes manifest.json for AudioEngine.
 
 Needs numpy and soundfile (libsndfile >= 1.1 for Vorbis/MP3 encoding).
 """
@@ -29,24 +30,56 @@ import soundfile as sf
 
 SR = 48000
 
-# weapon -> (local takes, remote takes); each take is (file, shot index), shot index = n-th onset in the file.
+# weapon -> (local takes, remote takes); each take is (file, shot index[, speed]), shot index = n-th onset in
+# the file; speed > 1 plays the cut faster (higher pitch): extra takes of an automatic gun so it never machine-guns
+# the same two samples.
 SHOTS = {
-    # Breaker S-12, pump 12 ga: Benelli Nova.
+    # Vanta AR-9, 5.56 assault rifle: AR-15 (5.56x45).
+    "vanta": (
+        [("AR-15/D_32P.wav", 0), ("AR-15/D_32P.wav", 1), ("AR-15/D_32P.wav", 1, 1.07), ("AR-15/D_32P.wav", 0, 0.94)],
+        [("AR-15/D_24P.wav", 0), ("AR-15/D_24P.wav", 1), ("AR-15/D_24P.wav", 1, 1.07), ("AR-15/D_24P.wav", 0, 0.94)],
+    ),
+    # Breaker DB-2, 12 ga double-barrel: Benelli Nova. The library has no double gun; two barrels = two different takes.
     "breaker": ([("Nova/O_21P.wav", 0), ("Nova/O_21P.wav", 1)], [("Nova/O_17P.wav", 0), ("Nova/O_17P.wav", 1)]),
     # Ravager A-8, 12 ga combat shotgun: Charles Daly 12 ga (a different, tighter-sounding gun from the Breaker).
     "ravager": ([("CD/H_21P.wav", 0), ("CD/H_21P.wav", 1)], [("CD/H_16P.wav", 0), ("CD/H_16P.wav", 1)]),
-    # Lance MR-2, full-power bolt-action marksman rifle: Mosin Nagant 7.62x54R.
-    "lance": ([("Mosin Nagant/M_21P.wav", 0), ("Mosin Nagant/M_21P.wav", 1), ("Mosin Nagant/M_21P.wav", 2)], [("Mosin Nagant/M_26P.wav", 0), ("Mosin Nagant/M_26P.wav", 1)]),
+    # Lance SR-3, scoped bolt-action sniper rifle: Mosin Nagant 7.62x54R (Tikka's near take is 99 % sub-200 Hz
+    # thud, Savage 10 .300 BLK is a short cartridge).
+    "lance": ([("Mosin Nagant/M_21P.wav", 0), ("Mosin Nagant/M_21P.wav", 1), ("Mosin Nagant/M_21P.wav", 2), ("Mosin Nagant/M_21P.wav", 3)], [("Mosin Nagant/M_26P.wav", 0), ("Mosin Nagant/M_26P.wav", 1), ("Mosin Nagant/M_26P.wav", 2)]),
     # Sting P-4, 9 mm striker pistol: Walther PPQ 9 mm.
     "sting": ([("Walther PPQ/X_39P.wav", 0), ("Walther PPQ/X_39P.wav", 1), ("Walther PPQ/X_39P.wav", 2)], [("Walther PPQ/X_31P.wav", 0), ("Walther PPQ/X_31P.wav", 1)]),
+    # Hornet SM-6, modern 9 mm SMG at 900 rpm: PPSh-41 (7.62x25 Tokarev), single shots: a sharper, brighter
+    # crack than the MP40's, so the two SMGs read as different guns.
+    "hornet": (
+        [("PPSh/P_30P.wav", 0), ("PPSh/P_30P.wav", 1), ("PPSh/P_30P.wav", 2), ("PPSh/P_30P.wav", 3)],
+        [("PPSh/P_16P.wav", 0), ("PPSh/P_16P.wav", 1), ("PPSh/P_16P.wav", 2), ("PPSh/P_16P.wav", 3)],
+    ),
+    # MP40, 9 mm open-bolt SMG at ~514 rpm: Carl Gustav M45 (9x19), single shots (not the burst files).
+    "mp40": ([("Carl Gustav M45/G_31P.wav", 0), ("Carl Gustav M45/G_31P.wav", 1), ("Carl Gustav M45/G_31P.wav", 2)], [("Carl Gustav M45/G_20P.wav", 0), ("Carl Gustav M45/G_20P.wav", 1), ("Carl Gustav M45/G_20P.wav", 2)]),
 }
 
-# Kept length (s) after the onset, local / remote, and loudness relative to the Vanta (dB, first 50 ms).
+# Kept length (s) after the onset, local / remote. The fast guns keep short takes: at 900 rpm a shot comes
+# every 67 ms and the next one covers the tail.
 SHAPE = {
-    "breaker": (0.62, 0.8, +1.5),
-    "ravager": (0.55, 0.75, +0.5),
-    "lance": (0.7, 0.9, +2.0),
-    "sting": (0.4, 0.6, -2.5),
+    "vanta": (0.45, 0.65),
+    "breaker": (0.62, 0.8),
+    "ravager": (0.55, 0.75),
+    "lance": (0.7, 0.9),
+    "sting": (0.4, 0.6),
+    "hornet": (0.3, 0.45),
+    "mp40": (0.38, 0.55),
+}
+# Target level as played, [own shot, other players], dB relative to the synthesized Vanta (RMS of the first
+# 50 ms). Order: sniper and shotguns, rifle, SMG, pistol. The Vanta sits 0.5-1 dB under its synthesized
+# fallback so the shotguns and the sniper can lead without the limiter running out of room.
+PLAY = {
+    "lance": (2.0, 1.5),
+    "breaker": (2.0, 1.0),
+    "ravager": (1.5, 0.5),
+    "vanta": (-1.0, -0.5),
+    "hornet": (-2.0, -1.5),
+    "mp40": (-3.2, -2.8),
+    "sting": (-4.8, -4.2),
 }
 
 # Foley cut from the recordings: key -> list of (file, start s, end s). Times bracket one event.
@@ -59,12 +92,22 @@ SHAPE = {
 # Every reload part a weapon uses has a recording, so no synthesized metal "ting" plays in a reload
 # (only the pouch rustle, `handle`, stays synthesized noise).
 FOLEY = {
-    "breaker.pumpBack": [("Model 12/K_22P.wav", 4.235, 4.43)],
-    "breaker.pumpFwd": [("Model 12/K_22P.wav", 4.69, 4.98)],
+    # Pump stroke (Winchester Model 12): only for tube-fed guns (`shellReload`); no current weapon uses it.
+    "pumpBack": [("Model 12/K_22P.wav", 4.235, 4.43)],
+    "pumpFwd": [("Model 12/K_22P.wav", 4.69, 4.98)],
     "shellIn": [
         ("@zer0_shotgun/ShotgunSounds/4 Shell Reload.mp3", 1.12, 1.47),
         ("@zer0_shotgun/ShotgunSounds/4 Shell Reload.mp3", 2.18, 2.53),
         ("@zer0_shotgun/ShotgunSounds/4 Shell Reload.mp3", 3.235, 3.585),
+    ],
+    # Breaker DB-2 (double-barrel): lever click and barrels dropping, a real 12 ga shell seating in a chamber,
+    # barrels snapping shut (equipment_clicks3 is a bolt rifle's metal; the shell takes are the zer0_sol shotgun pack).
+    "breakOpen": [("@equipment_clicks3.wav", 3.255, 3.5)],
+    "breakShut": [("@equipment_clicks3.wav", 3.72, 3.93)],
+    "breaker.shellIn": [
+        ("@zer0_shotgun/ShotgunSounds/Shell in Chamber.mp3", 0.49, 0.66),
+        ("@zer0_shotgun/ShotgunSounds/Shell in Chamber.mp3", 0.685, 0.86),
+        ("@zer0_shotgun/ShotgunSounds/First Shell.mp3", 0.34, 0.47),
     ],
     "magRelease": [("@gunreload1.wav", 0.045, 0.13)],
     "magOut": [("@assaultriflereload1_0.wav", 0.21, 0.5)],
@@ -266,26 +309,52 @@ def main():
             cache[rel] = load(root, rel)
         return cache[rel]
 
+    summary = {}
     for w, (local, remote) in SHOTS.items():
-        keep_l, keep_r, rel_db = SHAPE[w]
+        keep_l, keep_r = SHAPE[w]
         entry = {"local": [], "remote": []}
-        for role, takes, keep, adj in (("local", local, keep_l, 0.0), ("remote", remote, keep_r, -1.5)):
-            for k, (rel, idx) in enumerate(takes):
+        for role, takes, keep, target in (("local", local, keep_l, PLAY[w][0]), ("remote", remote, keep_r, PLAY[w][1])):
+            levels, peaks = [], []
+            for k, take in enumerate(takes):
+                rel, idx = take[0], take[1]
+                speed = take[2] if len(take) > 2 else 1.0
                 x = get(rel)
                 o = onsets(x)[idx]
                 pre = int(0.0015 * SR)
-                seg = x[o - pre : o + int(keep * SR)].copy()
+                seg = x[o - pre : o + int((keep * speed + 0.05) * SR)].copy()
+                if speed != 1.0:
+                    seg = resample(seg, SR * speed)  # n = len / speed samples: pitch and tempo scale by `speed`
+                seg = seg[: pre + int(keep * SR)]
                 seg -= seg.mean(axis=0)
                 seg = highpass(seg, 38)
                 seg = fade(seg, 0.0012, keep * 0.35, keep)
-                seg, drive = match(seg, ref_db + rel_db + adj)
+                seg, drive = match(seg, ref_db + target)
                 name = f"shots/{w}-{role}-{k + 1}"
                 so, sm = write(out_dir, name, seg)
                 tot_ogg += so
                 tot_mp3 += sm
                 entry[role].append({"f": name, "hit": 0})
-                print(f"  {name:28s} {rel} #{idx}  drive {drive:+.1f} dB  {loud50(seg):.1f} dBFS  {so / 1024:.1f} KB ogg")
+                lvl = loud50(seg) - ref_db
+                levels.append(lvl)
+                peaks.append(np.abs(seg).max())
+                mono = np.abs(seg).max(axis=1)
+                lead = onset_s(seg) * 1000
+                tpk = (int(np.argmax(mono)) / SR) * 1000 - lead
+                print(f"  {name:26s} {rel} #{idx}{'' if speed == 1.0 else f' x{speed}'}  drive {drive:+.1f} dB  {lvl:+.1f} dB vs Vanta  lead {lead:.2f} ms  peak at +{tpk:.1f} ms")
+            summary[(w, role)] = (target, float(np.mean(levels)), 20 * np.log10(max(peaks)))
         manifest["shots"][w] = entry
+
+    print("\nPlayed level target vs achieved in the files (dB re Vanta, first 50 ms) and the REC_GAIN trim that closes the gap:")
+    gains = {}
+    for w in SHOTS:
+        g = []
+        for role in ("local", "remote"):
+            t, a, pk = summary[(w, role)]
+            gd = max(0.0, t - a)
+            g.append(round(10 ** (gd / 20), 2))
+            print(f"  {w:8s} {role:7s} target {t:+5.1f}  file {a:+5.1f}  peak {pk:+5.1f} dBFS  trim x{g[-1]:.2f} ({gd:+.1f} dB)")
+        gains[w] = g
+    print("  REC_GAIN = { " + ", ".join(f"{w}: [{a}, {b}]" for w, (a, b) in gains.items()) + " }")
 
     for key, cuts in FOLEY.items():
         lst = []

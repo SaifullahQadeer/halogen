@@ -1,6 +1,6 @@
 HALOGEN — recorded sounds
 
-The gunshot and pump-action recordings in this folder (shots/, foley/) are cut,
+Every gunshot and the reload/action sounds in this folder (shots/, foley/) are cut,
 resampled, level-matched and re-encoded from:
 
   The Free Firearm Sound Library
@@ -8,22 +8,26 @@ resampled, level-matched and re-encoded from:
   Released under CC0 1.0 Universal (public domain dedication).
   https://creativecommons.org/publicdomain/zero/1.0/
 
-Source recordings used ("Prepared SFX Library"):
-  Breaker S-12   Benelli Nova 12 ga pump          O_21P (near), O_17P (mid)
-  Ravager A-8    Charles Daly 12 ga pump          H_21P (near), H_16P (mid)
-  Lance MR-2     Mosin Nagant 7.62x54R            M_21P (near), M_26P (mid)
+Source recordings used ("Prepared SFX Library"; near = own shot, mid = other players):
+  Vanta AR-9     AR-15 5.56x45                    D_32P (near), D_24P (mid)
+  Breaker DB-2   Benelli Nova 12 ga               O_21P (near), O_17P (mid)   (two barrels = two takes)
+  Ravager A-8    Charles Daly 12 ga               H_21P (near), H_16P (mid)
+  Lance SR-3     Mosin Nagant 7.62x54R            M_21P (near), M_26P (mid)
   Sting P-4      Walther PPQ 9 mm                 X_39P (near), X_31P (mid)
-  Pump stroke    Winchester Model 12, 12 ga       K_22P (action between shots)
+  Hornet SM-6    PPSh-41 7.62x25                  P_30P (near), P_16P (mid)
+  MP40           Carl Gustav M45 9x19             G_31P (near), G_20P (mid)
+  Pump stroke    Winchester Model 12, 12 ga       K_22P (action between shots; used only by tube-fed guns)
 
 Reload foley (foley/ except the pump stroke), all CC0 from opengameart.org:
   zer0_sol       "Handgun reload sound effect" (real handgun)      Sting mag out/in, slide
-  zer0_sol       "Shotgun reload sound effects" (real shotgun)     shell inserts
+  zer0_sol       "Shotgun reload sound effects" (real shotgun)     shell inserts; Breaker shells in the chamber
   SpringySpringo "Gun reload sounds" (airsoft rifle)               mag release/out/in, charging handle
-  LFA            "Equipment clicks III" (real bolt-action rifle)   Lance bolt up/back/forward/down
+  LFA            "Equipment clicks III" (real bolt-action rifle)   Lance bolt up/back/forward/down; Breaker barrels open/shut
   BMacZero       "Gun reload sound effects"                        Lance magazine in
 
-CC0 needs no attribution; it is given here with thanks. The Vanta AR-9's
-report, all tails, the pouch rustle and the damage/impact sounds are
-synthesized in code (apps/client/src/audio/GunSynth.ts).
+CC0 needs no attribution; it is given here with thanks. The tails, the pouch
+rustle and the damage/impact sounds are synthesized in code
+(apps/client/src/audio/GunSynth.ts), which also keeps a synthesized copy of every
+gun report as the fallback until the recordings decode.
 
 Rebuild: apps/client/scripts/build-sounds.py (see its header).

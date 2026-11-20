@@ -50,11 +50,13 @@ interface Voice {
 
 /**
  * One recipe per weapon, tuned to its calibre and action:
- *  - Vanta: 5.56 carbine. Sharp crack, tight mid punch, short tail, bolt-carrier clatter.
- *  - Breaker: 12-gauge pump. Slow, deep boom with a sub layer and a long report.
- *  - Ravager: 12-gauge gas gun. Tighter boom, heavy action cycling.
- *  - Lance: .308 bolt gun. Loudest crack, heavy punch, long rolling echo.
+ *  - Vanta: 5.56 assault rifle. Sharp crack, tight mid punch, short tail, bolt-carrier clatter.
+ *  - Breaker: 12-gauge double-barrel. Deep boom with a sub layer and a long report.
+ *  - Ravager: 12-gauge semi-auto. Tighter boom, heavy action cycling.
+ *  - Lance: .308 scoped bolt gun. Loudest crack, heavy punch, long rolling echo.
  *  - Sting: 9 mm pistol. Short, bright pop and slide snap.
+ *  - Hornet, MP40: 9 mm SMGs. Fast, bright crack between the pistol and the rifle.
+ * These are the synthesized fallback: every gun has recordings (public/sounds) that replace them once decoded.
  */
 const VOICES: Record<WeaponId, ShotVoice> = {
   vanta: { crack: 0.9, crackHz: 4200, body: 0.8, bodyHz: 1900, bodyDecay: 0.07, bark: 0.5, barkHz: 780, barkDecay: 0.09, thump: 0.75, thumpHz: 150, thumpDecay: 0.09, sub: 0, tail: 0.28, tailHz: 1400, tailDecay: 0.32, echo: 0.16, drive: 2.2, action: "carrier", len: 0.75 },
@@ -62,6 +64,8 @@ const VOICES: Record<WeaponId, ShotVoice> = {
   ravager: { crack: 0.78, crackHz: 3300, body: 0.95, bodyHz: 1150, bodyDecay: 0.12, bark: 0.7, barkHz: 500, barkDecay: 0.15, thump: 0.95, thumpHz: 88, thumpDecay: 0.17, sub: 0.5, tail: 0.45, tailHz: 1000, tailDecay: 0.45, echo: 0.25, drive: 3.0, action: "heavy", len: 0.95 },
   lance: { crack: 1.0, crackHz: 5000, body: 0.9, bodyHz: 1500, bodyDecay: 0.1, bark: 0.7, barkHz: 600, barkDecay: 0.14, thump: 0.95, thumpHz: 95, thumpDecay: 0.16, sub: 0.45, tail: 0.7, tailHz: 1200, tailDecay: 0.9, echo: 0.42, drive: 2.8, action: "none", len: 1.5 },
   sting: { crack: 0.75, crackHz: 4800, body: 0.6, bodyHz: 2600, bodyDecay: 0.045, bark: 0.45, barkHz: 1100, barkDecay: 0.055, thump: 0.5, thumpHz: 190, thumpDecay: 0.06, sub: 0, tail: 0.16, tailHz: 1800, tailDecay: 0.2, echo: 0.1, drive: 1.8, action: "slide", len: 0.55 },
+  mp40: { crack: 0.78, crackHz: 4100, body: 0.7, bodyHz: 2000, bodyDecay: 0.06, bark: 0.5, barkHz: 880, barkDecay: 0.075, thump: 0.62, thumpHz: 160, thumpDecay: 0.075, sub: 0, tail: 0.22, tailHz: 1500, tailDecay: 0.26, echo: 0.13, drive: 2.0, action: "carrier", len: 0.65 },
+  hornet: { crack: 0.82, crackHz: 4600, body: 0.68, bodyHz: 2300, bodyDecay: 0.055, bark: 0.48, barkHz: 950, barkDecay: 0.07, thump: 0.6, thumpHz: 170, thumpDecay: 0.07, sub: 0, tail: 0.2, tailHz: 1600, tailDecay: 0.24, echo: 0.12, drive: 2.0, action: "carrier", len: 0.6 },
 };
 
 /** A reload beat: part, fraction of the reload, extra seconds, gain. */
@@ -76,17 +80,38 @@ const RELOAD: Record<WeaponId, FoleyStep[]> = {
   ravager: [["magRelease", 0.09, 0, 0.9], ["magOut", 0.12, 0, 1], ["handle", 0.3, 0, 0.7], ["magIn", 0.8, 0, 1.05], ["chargeBack", 0.89, 0, 0.95], ["chargeFwd", 0.93, 0.02, 1.05]],
   lance: [["magRelease", 0.1, 0, 0.9], ["magOut", 0.13, 0, 1], ["handle", 0.3, 0, 0.6], ["magIn", 0.8, 0, 1], ["boltUp", 0.86, 0, 0.8], ["boltBack", 0.86, 0.07, 1], ["boltFwd", 0.93, 0, 1], ["boltDown", 0.93, 0.11, 0.8]],
   sting: [["magRelease", 0.08, 0, 0.85], ["magOut", 0.11, 0, 0.8], ["handle", 0.32, 0, 0.5], ["magIn", 0.8, 0, 0.9], ["slideRelease", 0.93, 0, 1]],
-  // Tube-fed guns with `shellReload` use shellSteps(); this is the fallback beat sheet without one.
-  breaker: [["handle", 0.06, 0, 0.6], ["shellIn", 0.15, 0, 0.95], ["shellIn", 0.3, 0, 0.9], ["shellIn", 0.45, 0, 0.95], ["shellIn", 0.6, 0, 0.9], ["pumpBack", 0.85, 0, 1], ["pumpFwd", 0.93, 0, 1]],
+  hornet: [["magRelease", 0.1, 0, 0.9], ["magOut", 0.13, 0, 1], ["handle", 0.3, 0, 0.6], ["magIn", 0.78, 0, 1], ["boltRelease", 0.92, 0, 1]],
+  mp40: [["magRelease", 0.1, 0, 0.9], ["magOut", 0.13, 0, 1], ["handle", 0.3, 0, 0.6], ["magIn", 0.78, 0, 1], ["boltRelease", 0.92, 0, 1]],
+  // Double-barrel, 2.6 s: the lever and barrels drop as the gun rolls down (viewmodel dip starts at 0.04 and is
+  // deepest at 0.48), the hand goes to the pouch, one shell per barrel (each insert's transient lands on its
+  // beat), and the barrels snap shut on the viewmodel's seat jolt at 0.8. No pump stroke: nothing slides.
+  breaker: [["breakOpen", 0.1, 0, 1], ["handle", 0.27, 0, 0.6], ["shellIn", 0.42, 0, 0.95], ["shellIn", 0.56, 0, 0.9], ["breakShut", 0.8, 0, 1]],
 };
 
 /**
- * Level trim per recorded weapon, [own shot, other players]. build-sounds.py loudness-matches the
- * files to the synthesized Vanta as far as its limiter allows; close, dry recordings carry less
- * energy than the synth, so the shooter's copies get the rest here (the master compressor and
- * soft clipper catch the peaks). The big guns sit above the Vanta, the pistol below.
+ * Level trim per recorded weapon, [own shot, other players]. build-sounds.py levels each file to a
+ * target (PLAY) through a limiter that stops at +17 dB of drive; close, dry recordings carry less energy
+ * than the synthesized Vanta, so the rest comes from here (the master compressor and soft clipper catch
+ * the peaks). Values are the "REC_GAIN =" line the script prints. Order as played, own shot (dB re the
+ * synthesized Vanta): Lance +2, Breaker +2, Ravager +1.5, Vanta -1, Hornet -2, MP40 -3.2, Sting -4.8.
  */
-const REC_GAIN: Record<WeaponId, [number, number]> = { vanta: [1, 1], breaker: [1.45, 1.1], ravager: [1.3, 1.05], lance: [1.7, 1.1], sting: [1.3, 1] };
+const REC_GAIN: Record<WeaponId, [number, number]> = { vanta: [1.4, 1.22], breaker: [1.74, 1.33], ravager: [1.63, 1.27], lance: [2.15, 1.23], sting: [1.13, 1], hornet: [1.26, 1.34], mp40: [1.15, 1.21] };
+
+/**
+ * Weapons that keep their synthesized report even though the manifest has recordings for them
+ * (the Vanta's synthesized sound was the original; put "vanta" here to go back to it).
+ */
+const SYNTH_SHOTS: readonly WeaponId[] = [];
+
+/**
+ * Shotguns get a deep synthesized boom (the sub + chest-punch layers of their synth recipe, pitched down)
+ * under the real recording, and a fuller tail: the heavy low-end thump with a big room that arcade shooters
+ * give their shotguns. Gain is relative to the recording; the layer is skipped until the synth bank exists.
+ */
+const BOOM: Partial<Record<WeaponId, { gain: number; rate: number; tail: number }>> = {
+  breaker: { gain: 0.7, rate: 0.82, tail: 1.5 },
+  ravager: { gain: 0.55, rate: 0.88, tail: 1.3 },
+};
 
 /** Recorded sounds listed by public/sounds/manifest.json (written by scripts/build-sounds.py). */
 interface SoundEntry {
@@ -120,10 +145,11 @@ const satCurve = (drive: number) => {
 };
 
 /**
- * WebAudio sound design. The Vanta's report, the tails, reload foley and damage
- * feedback are synthesized (GunSynth, rendered off-thread); the other guns'
- * reports and the pump stroke are real recordings (public/sounds, CC0), fetched
- * during the loading screen and decoded at unlock. Spatial sounds use
+ * WebAudio sound design. Every gun's report and the reload/action foley are real
+ * recordings (public/sounds, CC0), fetched during the loading screen and decoded
+ * at unlock; the tails, damage feedback and impacts are synthesized (GunSynth,
+ * rendered off-thread), as is a synthesized copy of every report and part that
+ * plays until the recordings are decoded (or if a file is missing). Spatial sounds use
  * equal-power panners relative to the listener; a soft compressor glues the mix
  * and protects against clipping in heavy fights.
  */
@@ -143,7 +169,6 @@ export class AudioEngine {
    */
   private synth: BaseAudioContext | null = null;
   /** Pre-rendered gunshot takes per weapon: one buffer source per shot instead of ~20 nodes. */
-  private shotBank: Partial<Record<WeaponId, Record<ShotKind, AudioBuffer[]>>> = {};
   /** Reused output chains (creating nodes costs 40-100 µs each on the main thread). */
   private spatialVoices: Voice[] = [];
   private flatVoices: Voice[] = [];
@@ -250,7 +275,7 @@ export class AudioEngine {
   private async renderGunBankChunked() {
     const sr = this.ctx!.sampleRate;
     const pause = () => new Promise((r) => setTimeout(r, 0));
-    const weapons: WeaponId[] = ["vanta", "sting", "breaker", "ravager", "lance"];
+    const weapons: WeaponId[] = ["vanta", "sting", "breaker", "ravager", "lance", "hornet", "mp40"];
     let fxSeed = 5003;
     for (const id of FX_IDS) {
       const takes: AudioBuffer[] = [];
@@ -327,7 +352,7 @@ export class AudioEngine {
   private partAt = 0;
 
   // ── Recorded sounds ────────────────────────────────────────────────
-  /** Decoded recordings: shots per weapon (the Vanta stays synthesized) and reload parts. */
+  /** Decoded recordings: shots per weapon and reload parts. */
   private rec = { local: {} as Partial<Record<WeaponId, RecTake[]>>, remote: {} as Partial<Record<WeaponId, RecTake[]>>, foley: {} as Record<string, RecTake[]> };
   /** Started at construction (during the loading screen); decoded once the context exists. */
   private fetched: Promise<{ m: SoundManifest; bytes: Map<string, ArrayBuffer> } | null> | null = null;
@@ -385,7 +410,7 @@ export class AudioEngine {
       return out.length ? out : null;
     };
     for (const [w, s] of Object.entries(got.m.shots) as [WeaponId, { local: SoundEntry[]; remote: SoundEntry[] }][]) {
-      if (w === "vanta") continue; // the Vanta's sound is the synthesized one, by design
+      if (SYNTH_SHOTS.includes(w)) continue;
       const local = await decode(s.local),
         remote = await decode(s.remote);
       // Switch a weapon over only with both sets ready, so own and remote shots always match.
@@ -563,7 +588,7 @@ export class AudioEngine {
     return v.g;
   }
 
-  /** Build the reusable output chains once (24 spatial, 12 head-locked). */
+  /** Build the reusable output chains once (24 spatial, 16 head-locked: a 900 rpm gun's tails ring ~1 s). */
   private buildVoices() {
     const ctx = this.ctx!;
     const make = (spatial: boolean): Voice => {
@@ -592,7 +617,7 @@ export class AudioEngine {
       return { g, f, p, s, until: 0 };
     };
     for (let i = 0; i < 24; i++) this.spatialVoices.push(make(true));
-    for (let i = 0; i < 12; i++) this.flatVoices.push(make(false));
+    for (let i = 0; i < 16; i++) this.flatVoices.push(make(false));
   }
 
   private noiseBurst(
@@ -646,14 +671,16 @@ export class AudioEngine {
     const ctx = this.ctx!;
     const t = ctx.currentTime;
     const d = at ? this.distanceTo(at) : 0;
-    if (at && !this.claimVoice(14, 0.4)) return;
+    // Remote shots share a voice budget (each is a spatial chain + two sources). Nearby fire gets more room, so a
+    // 900 rpm SMG (15 shots/s, ~6 live voices) is never thinned out while it is close.
+    if (at && !this.claimVoice(d < 22 ? 24 : 14, 0.4)) return;
     // Air absorption + more room as the source gets further away; own shots ring under a roof.
     const lp = at ? Math.max(900, 16000 * Math.exp(-d / 40)) : 0;
     const room = at ? 0.18 + Math.min(0.5, d / 90) + this.enclosure * 0.12 : 0.14 + this.enclosure * 0.34;
     const dest = this.out(at, at ? 0.95 : 0.58, 4, room, lp, 2.8); // held for the whole tail
     const kind: ShotKind = !at ? "local" : d > 25 ? "far" : "near";
-    // Recorded report (Breaker, Ravager, Lance, Sting) or the synthesized one (the Vanta, and every
-    // gun until the recordings are decoded). Both go through the same distance model and tails.
+    // Recorded report, or the synthesized one until the recordings are decoded. Both go through the
+    // same distance model and tails.
     const recorded = (at ? this.rec.remote : this.rec.local)[weapon];
     const bank = recorded ?? (at ? this.gun.near : this.gun.local)[weapon];
     const tk = tailOf(weapon);
@@ -669,27 +696,22 @@ export class AudioEngine {
       const take = bank[i];
       if (take instanceof AudioBuffer) this.play(take, dest, t, 1 - far * 0.65, rate);
       else this.play(take.buf, dest, t, (1 - far * 0.65) * REC_GAIN[weapon][at ? 1 : 0], rate);
+      // Shotguns: the synthesized low boom under the recording (pitched down, a little random per shot).
+      const boom = BOOM[weapon];
+      if (boom && recorded) {
+        const layer = (at ? this.gun.near : this.gun.local)[weapon];
+        if (layer && layer.length) this.play(layer[(Math.random() * layer.length) | 0], dest, t, boom.gain * (1 - far * 0.5), boom.rate * (0.99 + Math.random() * 0.02));
+      }
       // The recorded Ravager is a pump gun: give the shooter's copy its gas-operated bolt cycling.
       if (recorded && !at && weapon === "ravager") this.part(weapon, "chargeFwd", dest, t + 0.05, 0.32);
       const enc = this.enclosure;
       const j = (Math.random() * 2) | 0;
       // A recording already carries some of its own range echo: the synthetic tail sits lower under it.
-      const tailGain = (at ? 0.9 + far * 0.6 : 0.75) * (recorded ? 0.68 : 0.9);
+      // Fast guns lay their tails over each other: scale the tail down below a 100 ms shot interval.
+      const rapid = Math.min(1, WEAPONS[weapon].fireInterval / 0.1);
+      const tailGain = (at ? 0.9 + far * 0.6 : 0.75) * (recorded ? 0.68 : 0.9) * rapid * (BOOM[weapon]?.tail ?? 1);
       if (enc < 0.95) this.play(outs[j], dest, t + 0.004, tailGain * (1 - enc), rate);
       if (enc > 0.05) this.play(ins[j], dest, t + 0.002, tailGain * enc, rate);
-      return;
-    }
-    const takes = this.shotBank[weapon]?.[kind];
-    if (takes) {
-      // Never the same take twice in a row: automatic fire must not sound like a loop.
-      let i = (Math.random() * takes.length) | 0;
-      if (i === this.lastTake) i = (i + 1) % takes.length;
-      this.lastTake = i;
-      const src = ctx.createBufferSource();
-      src.buffer = takes[i];
-      src.playbackRate.value = 0.965 + Math.random() * 0.07;
-      src.connect(dest);
-      src.start(t);
       return;
     }
     this.synthShot(dest, t, weapon, kind, 0.95 + Math.random() * 0.1);
@@ -748,29 +770,6 @@ export class AudioEngine {
     } else if (far) {
       // Distant report: a late low roll from the far end of the arena.
       this.noiseBurst(dest, t + 0.16 + Math.random() * 0.05, 0.6, "lowpass", 600, 0.7, 0.22 + v.echo * 0.3, 0.4);
-    }
-  }
-
-  /** Offline-render 4 takes of every weapon × distance class (async, a few ms each). */
-  private async renderShotBank() {
-    const sr = this.ctx!.sampleRate;
-    for (const weapon of Object.keys(VOICES) as WeaponId[]) {
-      const bank = { local: [], near: [], far: [] } as Record<ShotKind, AudioBuffer[]>;
-      for (const kind of ["local", "near", "far"] as const) {
-        const len = Math.ceil(sr * (VOICES[weapon].len + (kind === "far" ? 0.3 : 0)));
-        for (let k = 0; k < 4; k++) {
-          const off = new OfflineAudioContext(1, len, sr);
-          // Build the graph synchronously in the offline context, then restore.
-          this.synth = off;
-          try {
-            this.synthShot(off.destination, 0, weapon, kind, 0.95 + k * 0.035);
-          } finally {
-            this.synth = this.ctx;
-          }
-          bank[kind].push(await off.startRendering());
-        }
-      }
-      this.shotBank[weapon] = bank;
     }
   }
 
@@ -871,7 +870,7 @@ export class AudioEngine {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
     this.cancelReload();
-    if (this.gun.foley.magIn && this.gun.foley.boltRelease && this.gun.foley.shellIn && this.gun.foley.pumpFwd) {
+    if (this.gun.foley.magIn && this.gun.foley.boltRelease && this.gun.foley.shellIn && this.gun.foley.breakShut) {
       const sr = WEAPONS[weapon].shellReload;
       const steps = sr ? this.shellSteps(weapon, count ?? WEAPONS[weapon].magSize) : RELOAD[weapon].map(([p, f, dt, g]) => [p, duration * f + dt, g] as const);
       const end = steps.reduce((m, s) => Math.max(m, s[1]), 0);
@@ -900,10 +899,12 @@ export class AudioEngine {
     };
     switch (weapon) {
       case "breaker":
-        shells(4, 240);
-        click(at(0.88), 1600, 0.7, 4); // pump back
-        thunk(at(0.88), 170, 0.3);
-        click(at(0.88) + 0.14, 2100, 0.75, 4); // pump forward
+        click(at(0.1), 1700, 0.7, 4); // lever and barrels dropping
+        thunk(at(0.12), 170, 0.3);
+        thunk(at(0.42), 240, 0.34); // one shell per barrel
+        thunk(at(0.56), 240, 0.34);
+        click(at(0.8), 2100, 0.75, 4); // barrels snapping shut
+        thunk(at(0.8), 190, 0.3);
         break;
       case "ravager":
         shells(4, 260);
@@ -993,38 +994,27 @@ export class AudioEngine {
     }
   }
 
-  /** Manual action after a shot: the Breaker's pump stroke or the Lance's bolt cycle. */
+  /** Manual action after a shot: the Lance's bolt cycle (the only manually cycled gun; the Breaker is a double-barrel). */
   pump(weapon: WeaponId) {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
     const F = this.gun.foley;
-    if (F.pumpBack && F.pumpFwd && F.boltBack && F.boltFwd) {
+    if (F.boltBack && F.boltFwd) {
       // Beats follow the viewmodel's cycle animation, which spans the fire interval:
-      // fore-end fully back at ~0.45 and locked at 0.7; bolt lifted, back, home, down.
+      // bolt lifted, back, home, down.
       const cyc = WEAPONS[weapon].fireInterval;
       const dest = this.out(null, 0.55, 1, 0.05, 0, cyc + 0.4);
-      const seq: FoleyStep[] =
-        weapon === "breaker"
-          ? [["pumpBack", 0.45, 0, 1], ["pumpFwd", 0.7, 0, 1]]
-          : [["boltUp", 0.24, 0, 0.8], ["boltBack", 0.42, 0, 1], ["boltFwd", 0.62, 0, 1], ["boltDown", 0.74, 0, 0.8]];
+      const seq: FoleyStep[] = [["boltUp", 0.24, 0, 0.8], ["boltBack", 0.42, 0, 1], ["boltFwd", 0.62, 0, 1], ["boltDown", 0.74, 0, 0.8]];
       for (const [part, f, dt, g] of seq) this.part(weapon, part, dest, t + cyc * f + dt, g);
       return;
     }
     const dest = this.out(null, 0.42, 1, 0.04, 0, 1.4);
     const click = (dt: number, hz: number, g: number, q = 5) => this.noiseBurst(dest, t + dt, 0.05, "bandpass", hz, q, g, 0.045);
-    if (weapon === "breaker") {
-      click(0.3, 1500, 0.65, 4); // fore-end back
-      this.tone(dest, t + 0.3, "sine", 180, 110, 0.3, 0.07);
-      this.noiseBurst(dest, t + 0.31, 0.12, "bandpass", 1300, 1.8, 0.14, 0.1, 0.02, 2600); // hull sliding out
-      click(0.46, 2200, 0.7, 4); // forward, locked
-      this.tone(dest, t + 0.46, "sine", 210, 130, 0.25, 0.06);
-    } else {
-      click(0.25, 2900, 0.5, 6); // bolt handle up
-      click(0.4, 1700, 0.65, 4); // back
-      this.noiseBurst(dest, t + 0.41, 0.12, "bandpass", 1500, 2, 0.12, 0.1, 0.02, 3000);
-      click(0.62, 2000, 0.7, 4); // forward
-      click(0.75, 3100, 0.5, 6); // handle down
-    }
+    click(0.25, 2900, 0.5, 6); // bolt handle up
+    click(0.4, 1700, 0.65, 4); // back
+    this.noiseBurst(dest, t + 0.41, 0.12, "bandpass", 1500, 2, 0.12, 0.1, 0.02, 3000);
+    click(0.62, 2000, 0.7, 4); // forward
+    click(0.75, 3100, 0.5, 6); // handle down
   }
 
   footstep(at: Vec | null, sprint: boolean, surface: "concrete" | "metal" | "polymer" = "concrete") {

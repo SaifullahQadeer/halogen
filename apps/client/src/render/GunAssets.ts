@@ -86,25 +86,25 @@ export const GUN_ASSETS: Partial<Record<WeaponId, GunAsset>> = {
       trigger: [0, -0.004, -0.006],
     },
   },
-  // "Remington 870 Police Magnum 12 Gauge Shotgun" by 8sianDude (Sketchfab, CC-BY 4.0).
+  // "Stoeger Condor Outback O/U Shotgun" by 8sianDude (Sketchfab, CC-BY 4.0): over-under double barrel.
   breaker: {
-    src: "sketchfab/remington_870_police_magnum_12_gauge_shotgun.glb",
-    parts: { Object_4: "static" },
+    src: "sketchfab/stoeger_condor_outback_ou_shotgun.glb",
+    // Object_2 is a set of shells modelled beside the gun: not kept.
+    parts: { Object_3: "static" },
     rotation: [0, 0, 0],
-    scale: 0.1,
-    pivot: [0, -0.05, 1.24],
-    // The forend slides on the magazine tube: split it off by its outer radius.
-    split: [{ node: "Object_4", part: "pump", min: [-0.04, 0.005, -0.44], max: [0.04, 0.065, -0.25], ring: { y: 0.035, r: 0.014, R: 0.025 } }],
+    scale: 0.11,
+    pivot: [0, 0.11, 0.98],
+    fpTexture: 1024,
     tris: 14000,
     lodTris: 1800,
     spec: {
-      muzzle: [0, 0.064, -0.615],
-      sightY: 0.079,
+      muzzle: [0, 0.065, -0.62],
+      sightY: 0.088,
       adsZ: -0.25,
-      gripRight: [0, -0.043, 0.066],
-      supportGrip: [0, 0.015, -0.34],
-      ejectPort: [0.018, 0.063, -0.105],
-      gripAngle: 0.6,
+      gripRight: [0, -0.012, 0.055],
+      supportGrip: [0, 0.012, -0.28],
+      ejectPort: [0.015, 0.06, -0.03],
+      gripAngle: 0.45,
       trigger: [0, -0.004, -0.006],
     },
   },
@@ -142,31 +142,28 @@ export const GUN_ASSETS: Partial<Record<WeaponId, GunAsset>> = {
       trigger: [0, -0.004, -0.006],
     },
   },
+  // "FN SPR A3G" by 8sianDude (Sketchfab, CC-BY 4.0).
   lance: {
-    src: "polyhaven/bolt_action_rifle_7_62/bolt_action_rifle_7_62_2k.gltf",
-    parts: {
-      bolt_action_rifle_7_62: "static",
-      bolt_action_rifle_7_62_scope: "static",
-      bolt_action_rifle_7_62_wrap: "static",
-      bolt_action_rifle_7_62_trigger: "static",
-      bolt_action_rifle_7_62_bolt_a: "bolt",
-      bolt_action_rifle_7_62_bolt_b: "bolt",
-    },
-    rotation: [0, Math.PI / 2, 0],
-    scale: 1,
-    pivot: [-0.29, -0.03, 0],
-    fpTexture: 768,
-    partPivot: { bolt: [0, 0.083, -0.03] },
+    src: "sketchfab/fn_spr_a3g.glb",
+    // Object_5 is a spare magazine and cartridges modelled beside the rifle: not kept.
+    // Object_6 (rifle body) is split below: the bolt handle swings on the right.
+    parts: { Object_2: "static", Object_3: "static", Object_4: "mag", Object_6: "static", Object_7: "static" },
+    rotation: [0, 0, 0],
+    scale: 0.12,
+    pivot: [0, 0.65, 1.658],
+    split: [{ node: "Object_6", part: "bolt", min: [0.028, -0.02, -0.045], max: [0.09, 0.075, 0.015] }],
+    partPivot: { bolt: [0, 0.064, -0.02] },
+    fpTexture: 1024,
     tris: 14000,
     lodTris: 1800,
     spec: {
-      muzzle: [0, 0.077, -0.885],
-      sightY: 0.115,
+      muzzle: [0, 0.062, -0.771],
+      sightY: 0.11,
       adsZ: -0.26,
-      gripRight: [0, -0.012, 0.062],
-      supportGrip: [0, 0.042, -0.33],
-      ejectPort: [0.015, 0.085, -0.04],
-      gripAngle: 0.62,
+      gripRight: [0, -0.015, 0.06],
+      supportGrip: [0, 0.015, -0.31],
+      ejectPort: [0.02, 0.071, -0.07],
+      gripAngle: 0.5,
       trigger: [0, -0.004, -0.006],
     },
   },
@@ -194,6 +191,64 @@ export const GUN_ASSETS: Partial<Record<WeaponId, GunAsset>> = {
       supportGrip: [-0.012, -0.045, 0.05],
       ejectPort: [0.012, 0.05, 0.0],
       gripAngle: 0.22,
+      trigger: [0, -0.004, -0.006],
+    },
+  },
+  // "MP5 Submachine Gun" by Rotuma (Sketchfab, CC-BY 4.0).
+  hornet: {
+    src: "sketchfab/mp5_submachine_gun.glb",
+    parts: {
+      Bolt_low_low_0: "static",
+      Trigger_low_low_0: "static",
+      CH_low_low_0: "static",
+      Receiver_low_low_0: "static",
+      Barrel_low_low_0: "static",
+      Stock_low_low_0: "static",
+      FS_low_low_0: "static",
+      Mag_low_Maglow_0: "mag",
+    },
+    rotation: [0, Math.PI, 0],
+    scale: 0.85,
+    pivot: [0, -0.003, 0.007],
+    fpTexture: 1024,
+    tris: 12000,
+    lodTris: 1500,
+    spec: {
+      muzzle: [0, 0.062, -0.271],
+      sightY: 0.1,
+      adsZ: -0.27,
+      gripRight: [0, -0.035, 0.045],
+      supportGrip: [0, 0.035, -0.17],
+      ejectPort: [0.015, 0.06, -0.04],
+      gripAngle: 0.55,
+      trigger: [0, -0.004, -0.006],
+    },
+  },
+  // "MP40 - Final" by Matt Rafferty (Sketchfab, CC-BY 4.0): the source sheet holds the side-on gun (g..g_17, barrel toward +X, wire stock folded under the receiver), its magazine (g_42/g_43) and spare mags, rounds and exploded copies, which are not kept.
+  mp40: {
+    src: "sketchfab/mp40_final.glb",
+    parts: { g: "static", g_1: "static", g_2: "static", g_3: "static", g_4: "static", g_5: "static", g_6: "static", g_7: "static", g_8: "static", g_9: "static", g_10: "static", g_11: "static", g_12: "static", g_13: "static", g_14: "static", g_15: "static", g_16: "static", g_17: "static", g_42: "mag", g_43: "mag" },
+    rotation: [0, Math.PI / 2, 0],
+    scale: 0.37,
+    pivot: [-0.405, 0.225, -0.675],
+    split: [
+      // Stray geometry of g_17 / g_43 lies far from the gun's plane (bullets, exploded copies).
+      { node: "g_17", part: "drop", min: [0.06, -5, -5], max: [5, 5, 5] },
+      { node: "g_17", part: "drop", min: [-5, -5, -5], max: [-0.06, 5, 5] },
+      { node: "g_43", part: "drop", min: [0.06, -5, -5], max: [5, 5, 5] },
+      { node: "g_43", part: "drop", min: [-5, -5, -5], max: [-0.06, 5, 5] },
+    ],
+    fpTexture: 1024,
+    tris: 12000,
+    lodTris: 1500,
+    spec: {
+      muzzle: [0, 0.066, -0.475],
+      sightY: 0.092,
+      adsZ: -0.32,
+      gripRight: [0, -0.035, 0.054],
+      supportGrip: [0, 0.03, -0.215],
+      ejectPort: [0.022, 0.08, -0.216],
+      gripAngle: 0.38,
       trigger: [0, -0.004, -0.006],
     },
   },
@@ -227,6 +282,12 @@ const surfaceGeometry = (scene: THREE.Object3D): THREE.BufferGeometry | null => 
 export class GunLibrary {
   static guns = new Map<WeaponId, LoadedGun>();
   private static finish = new Map<WeaponId, FinishUniforms>();
+
+  /** Show a finish on one weapon without saving it (the Loadout page's preview). */
+  static previewFinish(id: WeaponId, finish: string) {
+    const u = GunLibrary.finish.get(id);
+    if (u) setFinish(u, finish);
+  }
 
   /** Repaint the first-person models (viewmodel and lobby close-up share them). */
   static applyFinishes(byWeapon: Record<string, string>) {

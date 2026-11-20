@@ -430,7 +430,7 @@ export class Effects {
     s.ground = ground;
     s.life = 3.5;
     s.bounced = 0;
-    s.scale = weapon === "breaker" || weapon === "ravager" ? 2.1 : weapon === "lance" ? 1.5 : weapon === "sting" ? 0.75 : 1;
+    s.scale = weapon === "breaker" || weapon === "ravager" ? 2.1 : weapon === "lance" ? 1.5 : weapon === "sting" || weapon === "hornet" || weapon === "mp40" ? 0.75 : 1;
     this.shells.count = Math.min(MAX_SHELLS, this.shells.count + 1);
   }
 

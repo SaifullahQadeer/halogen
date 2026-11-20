@@ -13,19 +13,25 @@ import { GunLibrary } from "./GunAssets";
  * `tools/operator.html` into `public/models`). One shared clip set drives
  * every character variant; each avatar is a SkeletonUtils clone with its own
  * AnimationMixer:
- *  - lower body: 2D directional locomotion blend (idle / walk / back / strafe /
- *    run / sprint / crouch) with phase-synced clips so feet never cross-fade
- *    out of step;
- *  - upper body: the same locomotion, overridden by reload (synced to the
- *    sim's reload progress) and a shouldered aim pose while aiming/firing;
- *  - airborne: the jump clip's flight pose; death: full-body clip + dissolve;
+ *  - locomotion: Mixamo's rifle 8-way sets (walk / run / sprint / crouch walk, every
+ *    clip already holds the gun shouldered), blended by direction (8 sectors) and by
+ *    speed, phase-synced through each clip's measured foot anchor, played at a rate
+ *    that follows the real ground speed (authored speeds are measured by the converter);
+ *  - lower / upper body layers: the upper body is overridden by reload and hit reactions;
+ *  - airborne: jump-up, jump loop, landing; ground: slide (legs only, the upper body
+ *    keeps the run pose); death: full-body clip + dissolve;
  *  - aim pitch distributed through the spine, procedural recoil kick;
- *  - weapon held in the right hand, aligned between both hands (calibrated
- *    once per character from the idle pose).
+ *  - the weapon sits in the right hand (calibrated per character from the aimed idle);
+ *    `holdOnAim` only corrects the residual between the clip's gun and the player's aim.
  */
+
+/** Movement directions of the 8-way locomotion sets (character-relative: F = facing, L = its left). */
+type Dir = "F" | "B" | "L" | "R" | "FL" | "FR" | "BL" | "BR";
+type Gait = "walk" | "run" | "sprint" | "crouch";
 
 export type ClipKey =
   | "idle"
+  | "aimIdle"
   | "walk"
   | "walkBack"
   | "strafeL"
@@ -35,35 +41,86 @@ export type ClipKey =
   | "crouchIdle"
   | "crouchWalk"
   | "jump"
+  | "jumpUp"
+  | "jumpLoop"
+  | "jumpDown"
+  | "slide"
+  | "hit"
   | "fire"
   | "reload"
-  | "death";
+  | "death"
+  | `${Gait}${Dir}`;
 
 interface Manifest {
   version: number;
   anims: string;
   animHipsY: number;
   animFrame?: HipsFrame | null;
+  /** Authored ground speed per directional clip, in hip-heights per second. */
+  speeds?: Partial<Record<ClipKey, number>>;
+  /** Cycle anchor (fraction of the clip where the left foot is furthest ahead). */
+  phases?: Partial<Record<ClipKey, number>>;
   clips: Partial<Record<ClipKey, number>>;
-  characters: { file: string; lod?: string; name: string; hipsY: number; frame?: HipsFrame | null }[];
+  characters: { file: string; lod?: string; name: string; hipsY: number; frame?: HipsFrame | null; fistFingers?: boolean }[];
 }
 
-const LOCO: ClipKey[] = ["idle", "walk", "walkBack", "strafeL", "strafeR", "run", "sprint", "crouchIdle", "crouchWalk"];
-/** Ground speed (m/s) each clip was authored at; playback rate follows the real speed. */
-const NOMINAL: Partial<Record<ClipKey, number>> = { walk: 1.6, walkBack: 1.5, strafeL: 1.6, strafeR: 1.6, run: 4.2, sprint: 6.2, crouchWalk: 1.3 };
-/** Fallbacks for clips that weren't downloaded. */
-const FALLBACK: Partial<Record<ClipKey, ClipKey[]>> = {
-  walk: ["run"],
-  walkBack: ["walk", "run"],
-  strafeL: ["walk", "run"],
-  strafeR: ["walk", "run"],
-  run: ["walk"],
-  sprint: ["run", "walk"],
-  crouchIdle: ["idle"],
-  crouchWalk: ["walk"],
-  fire: ["idle"],
+/** Direction sectors in ring order, 45° apart, clockwise from forward (F → FR → R → BR → B → BL → L → FL). */
+const DIR8: Dir[] = ["F", "FR", "R", "BR", "B", "BL", "L", "FL"];
+/** Diagonals missing from a gait's clip set are split between their two cardinals. */
+const DIR_PARTS: (number[] | null)[] = [null, [0, 2], null, [2, 4], null, [4, 6], null, [6, 0]];
+const GAITS: Gait[] = ["walk", "run", "sprint", "crouch"];
+const KEY = Object.fromEntries(GAITS.map((g) => [g, DIR8.map((d) => `${g}${d}` as ClipKey)])) as Record<Gait, ClipKey[]>;
+const GAIT_KEYS: ClipKey[] = GAITS.flatMap((g) => KEY[g]);
+const GAIT_OF = new Map<ClipKey, Gait>(GAITS.flatMap((g) => KEY[g].map((k) => [k, g] as [ClipKey, Gait])));
+const DIR_OF = new Map<ClipKey, number>(GAITS.flatMap((g) => KEY[g].map((k, i) => [k, i] as [ClipKey, number])));
+/** Clips whose time follows the shared foot phase, plus the standing / crouched idles. */
+const BASE_KEYS: ClipKey[] = ["idle", "aimIdle", "crouchIdle", ...GAIT_KEYS];
+
+/** Authored ground speed (m/s at a 0.93 m hips height) when the manifest carries no measurement. */
+const NOMINAL: Record<Gait, number> = { walk: 1.6, run: 3.6, sprint: 4.9, crouch: 1.7 };
+/** Cadence limit per gait (× authored): past it the feet slide rather than the legs blur. */
+const RATE_MAX: Record<Gait, number> = { walk: 1.7, run: 1.9, sprint: 2.1, crouch: 2.6 };
+
+/** Stand-ins for clips that weren't downloaded (first existing wins; legacy single-direction names last). */
+const aliasesOf = (k: ClipKey): ClipKey[] => {
+  const g = GAIT_OF.get(k);
+  if (g) {
+    const d = DIR8[DIR_OF.get(k)!];
+    const legacy: Record<string, ClipKey[]> = {
+      walkF: ["walk"],
+      walkB: ["walkBack"],
+      walkL: ["strafeL"],
+      walkR: ["strafeR"],
+      runF: ["run"],
+      sprintF: ["sprint"],
+      crouchF: ["crouchWalk"],
+    };
+    const lower: Record<Gait, ClipKey[]> = { walk: [], run: [`walk${d}`], sprint: [`run${d}`, `walk${d}`], crouch: [`walk${d}`] };
+    return [...(legacy[k] ?? []), ...lower[g], ...(d === "F" ? [] : [`${g}F` as ClipKey, "run", "walk"]), ...(d === "F" ? ["run", "walk"] : [])] as ClipKey[];
+  }
+  const rest: Partial<Record<ClipKey, ClipKey[]>> = {
+    aimIdle: ["idle"],
+    crouchIdle: ["idle"],
+    jumpUp: ["jump"],
+    jumpLoop: ["jump"],
+    jumpDown: ["jump"],
+    slide: ["crouchIdle"],
+  };
+  return rest[k] ?? [];
 };
-const UPPER = /spine1|spine2|neck|head|shoulder|arm|hand/i;
+/** Slide clip: the lower body holds this fraction of the clip (the sliding pose) until the slide ends. */
+const SLIDE_HOLD = 0.5;
+/** Largest gun-to-aim correction the arms apply (rad). */
+const IK_MAX = 1.3;
+/** Torso lean past this (rad, head ahead of the hips) is straightened through the spine: the sprint clips lean ~24°, which would carry the head out of its hitbox. */
+const LEAN_MAX = 0.1;
+const UPPER = /spine|neck|head|shoulder|arm|hand/i;
+
+/** Support-hand grip: curl per finger joint (rad) and the palm-normal sign. */
+const FINGER_CURL = [0.6, 0.8, 0.6];
+const LEFT_PALM_SIGN = -1;
+
+const FINGER_TRACK = /Hand(Thumb|Index|Middle|Ring|Pinky)\d/i;
 
 const damp = (a: number, b: number, r: number, dt: number) => a + (b - a) * (1 - Math.exp(-r * dt));
 
@@ -75,8 +132,16 @@ interface Variant {
   lower: Map<ClipKey, THREE.AnimationClip>;
   upper: Map<ClipKey, THREE.AnimationClip>;
   full: Map<ClipKey, THREE.AnimationClip>;
-  /** Weapon transform relative to the right hand bone, per weapon. */
+  /** Authored ground speed of each directional clip on this character (m/s). */
+  speeds: Map<ClipKey, number>;
+  /** Cycle anchor of each directional clip (0..1). */
+  phases: Map<ClipKey, number>;
+  /** Weapon transform relative to the right hand bone, per weapon (barrel forward in the aimed idle). */
   grip: Map<WeaponId, THREE.Matrix4>;
+  /** Same for the relaxed idle (the lobby model's pose): the barrel follows the line between the hands. */
+  gripIdle: Map<WeaponId, THREE.Matrix4>;
+  /** Support hand's orientation in the gun's frame, from the aimed idle clip (null when the clip set has none). */
+  leftRel: THREE.Quaternion | null;
   /** Armband transform relative to the left upper-arm bone. */
   band: THREE.Matrix4 | null;
   /** World metres per unit of the skinned geometry (dissolve noise scale). */
@@ -139,6 +204,31 @@ const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
+const _mGun = new THREE.Matrix4();
+/**
+ * World matrix of a held gun, fresh from its (just moved) bones. The gun has
+ * matrixAutoUpdate off, so three never flags it dirty and `updateWorldMatrix(true, false)`
+ * would hand back last frame's matrix.
+ */
+// holdOnAim scratch.
+const _qAim = new THREE.Quaternion();
+const _eAim = new THREE.Euler();
+const _qA = new THREE.Quaternion();
+const _qB = new THREE.Quaternion();
+const _qYaw = new THREE.Quaternion();
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vScl = new THREE.Vector3();
+const _vUp = new THREE.Vector3();
+const _vPole = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vD = new THREE.Vector3();
+const _vE = new THREE.Vector3();
+const gunWorld = (gun: THREE.Object3D) => {
+  if (!gun.parent) return _mGun.copy(gun.matrixWorld);
+  gun.parent.updateWorldMatrix(true, false);
+  return _mGun.multiplyMatrices(gun.parent.matrixWorld, gun.matrix);
+};
 
 const _pq = new THREE.Quaternion();
 const _ql = new THREE.Quaternion();
@@ -198,7 +288,7 @@ const palm = (hand: THREE.Object3D, finger: THREE.Object3D | null, out: THREE.Ve
 };
 
 /** Hand-local weapon transform that puts the grip in the right palm and the support grip toward the left palm. */
-const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined) => {
+const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined, aimed: boolean) => {
   const probe = cloneSkinned(scene) as THREE.Group;
   if (idle) {
     const mixer = new THREE.AnimationMixer(probe);
@@ -210,6 +300,7 @@ const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined) =>
   const lh = findBone(probe, "LeftHand");
   const grip = new Map<WeaponId, THREE.Matrix4>();
   let band: THREE.Matrix4 | null = null;
+  let leftRel: THREE.Quaternion | null = null;
   if (rh && lh) {
     const R = palm(rh, findBone(probe, "RightHandMiddle1"), new THREE.Vector3());
     const L = palm(lh, findBone(probe, "LeftHandMiddle1"), new THREE.Vector3());
@@ -225,8 +316,17 @@ const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined) =>
       const uP = u.addScaledVector(aWorld, -u.dot(aWorld)).normalize();
       const upP = up.clone().addScaledVector(aWorld, -up.dot(aWorld)).normalize();
       q.premultiply(_q1.setFromUnitVectors(uP, upP));
+      // The aimed idle is a rifle held shouldered and level: the barrel points where the body faces
+      // (+Z in the rig's frame), top up. The hands' own line is only a rough guide to that.
+      if (aimed) q.setFromAxisAngle(up, Math.PI);
       const pos = R.clone().sub(spec.gripRight.clone().applyQuaternion(q));
       grip.set(id, handInv.clone().multiply(_m1.compose(pos, q, _v3.set(1, 1, 1))));
+    }
+    // The clip's left hand sits right on its rifle: keep its orientation in the gun's frame (the aimed idle
+    // fires along +Z of the rig) so the IK can turn the hand onto any weapon the same way.
+    if (aimed) {
+      const lq = new THREE.Quaternion().setFromRotationMatrix(_m1.extractRotation(lh.matrixWorld));
+      leftRel = new THREE.Quaternion().setFromAxisAngle(up, Math.PI).invert().multiply(lq);
     }
   }
   const arm = findBone(probe, "LeftArm");
@@ -242,7 +342,7 @@ const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined) =>
   probe.traverse((o) => {
     if ((o as THREE.SkinnedMesh).isSkinnedMesh && unit === 1) unit = o.getWorldScale(new THREE.Vector3()).x;
   });
-  return { grip, band, unit };
+  return { grip, band, unit, leftRel };
 };
 
 export class OperatorLibrary {
@@ -252,7 +352,7 @@ export class OperatorLibrary {
   /** Locomotion clips exist: rigged operators can play in matches (otherwise only posed, e.g. the lobby). */
   get animated() {
     const v = this.variants[0];
-    return !!v && v.full.has("idle") && (v.full.has("walk") || v.full.has("run"));
+    return !!v && v.full.has("idle") && (v.full.has("runF") || v.full.has("walkF") || v.full.has("walk") || v.full.has("run"));
   }
 
   /** Loads `models/operators.json` and its GLBs; resolves null when absent. */
@@ -298,20 +398,38 @@ export class OperatorLibrary {
       for (const clip of anims.animations) {
         const key = clip.name as ClipKey;
         const fit = fitClip(clip, ratio, manifest.animFrame, ch.frame);
+        // Fingers keep the character's own closed-fist rest pose: the clips' open, splayed hands don't fit a held gun.
+        if (ch.fistFingers !== false) fit.tracks = fit.tracks.filter((t) => !FINGER_TRACK.test(t.name));
         full.set(key, fit);
         lower.set(key, new THREE.AnimationClip(`${key}:lower`, fit.duration, fit.tracks.filter((t) => !isUpperTrack(t))));
         upper.set(key, new THREE.AnimationClip(`${key}:upper`, fit.duration, fit.tracks.filter(isUpperTrack)));
       }
-      for (const [k, alts] of Object.entries(FALLBACK) as [ClipKey, ClipKey[]][]) {
-        if (full.has(k)) continue;
-        const alt = alts.find((a) => full.has(a));
-        if (!alt) continue;
-        full.set(k, full.get(alt)!);
-        lower.set(k, lower.get(alt)!);
-        upper.set(k, upper.get(alt)!);
+      // Clips that weren't downloaded borrow a neighbour (a distinct copy: a mixer action is per clip).
+      // Directional diagonals are left out instead: the avatar splits their weight between cardinals.
+      const alias = (k: ClipKey) => {
+        if (full.has(k)) return;
+        const a = aliasesOf(k).find((x) => full.has(x));
+        if (!a) return;
+        const f = full.get(a)!.clone();
+        f.name = k;
+        full.set(k, f);
+        lower.set(k, new THREE.AnimationClip(`${k}:lower`, f.duration, f.tracks.filter((t) => !isUpperTrack(t))));
+        upper.set(k, new THREE.AnimationClip(`${k}:upper`, f.duration, f.tracks.filter(isUpperTrack)));
+      };
+      for (const k of ["aimIdle", "crouchIdle", "jumpUp", "jumpLoop", "jumpDown", "slide"] as ClipKey[]) alias(k);
+      for (const g of GAITS) for (const i of [0, 4, 6, 2]) alias(KEY[g][i]);
+      const hipsH = ch.frame?.height ?? manifest.animFrame?.height ?? ch.hipsY;
+      const speeds = new Map<ClipKey, number>();
+      const phases = new Map<ClipKey, number>();
+      for (const k of GAIT_KEYS) {
+        const sp = manifest.speeds?.[k];
+        const nom = NOMINAL[GAIT_OF.get(k)!] * (hipsH / 0.93);
+        speeds.set(k, sp && sp > 0.1 ? sp * hipsH : nom);
+        phases.set(k, manifest.phases?.[k] ?? 0);
       }
-      const { grip, band, unit } = calibrate(scene, full.get("idle"));
-      lib.variants.push({ name: ch.name, scene, lod, lower, upper, full, grip, band, unit });
+      const { grip, band, unit, leftRel } = calibrate(scene, full.get("aimIdle") ?? full.get("idle"), full.has("aimIdle"));
+      const gripIdle = full.has("aimIdle") ? calibrate(scene, full.get("idle"), false).grip : grip;
+      lib.variants.push({ name: ch.name, scene, lod, lower, upper, full, speeds, phases, grip, gripIdle, leftRel, band, unit });
     }
     OperatorLibrary.current = lib;
     return lib;
@@ -328,13 +446,14 @@ const weaponGeo = (id: WeaponId) => {
 const bandGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
 
 /** Per-avatar clone of a character material with dissolve + baked-AO injection (shared program). */
-const operatorMaterial = (src: THREE.Material, dissolve: { value: number }, unit: number, rim: { value: THREE.Color }): THREE.Material => {
+const operatorMaterial = (src: THREE.Material, dissolve: { value: number }, unit: number, rim: { value: THREE.Color }, studio: { value: number }): THREE.Material => {
   const m = (src as THREE.MeshStandardMaterial).clone();
   const scale = { value: 60 * unit };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uDissolve = dissolve;
     shader.uniforms.uDissolveScale = scale;
     shader.uniforms.uRim = rim;
+    shader.uniforms.uStudio = studio;
     shader.uniforms.halAO = ambientUniforms.halAO;
     shader.uniforms.halAOExt = ambientUniforms.halAOExt;
     shader.vertexShader = shader.vertexShader
@@ -350,6 +469,7 @@ varying vec3 vHalWorld;
 uniform float uDissolve;
 uniform float uDissolveScale;
 uniform vec3 uRim;
+uniform float uStudio;
 ${ambientParsGLSL}
 float halH(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`,
       )
@@ -361,10 +481,17 @@ float halH(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 4
       // Team highlight: a fresnel rim in the team colour (uniform-driven, black = off, no recompile).
       .replace(
         "#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRim * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.6);",
+        `#include <emissivemap_fragment>
+totalEmissiveRadiance += uRim * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.6);
+// Lobby studio light (uStudio is 0 in matches): a soft key from the upper left front and a sky fill, scaled by the albedo.
+if (uStudio > 0.0) {
+  float kd = saturate((dot(normal, normalize(vec3(-0.5, 0.6, 0.8))) + 0.35) / 1.35);
+  float fl = saturate(normal.y * 0.5 + 0.5);
+  totalEmissiveRadiance += diffuseColor.rgb * uStudio * (0.85 * kd * kd + 0.3 * fl);
+}`,
       );
   };
-  m.customProgramCacheKey = () => "hal-operator-2";
+  m.customProgramCacheKey = () => "hal-operator-3";
   return m;
 };
 
@@ -383,6 +510,8 @@ export class RiggedAvatar {
   /** Team highlight rim colour x strength (see operatorMaterial); black = none. */
   private readonly rim = { value: new THREE.Color(0, 0, 0) };
   private rimKey = "";
+  /** Lobby studio light strength (0 in matches). */
+  private readonly studio = { value: 0 };
   private readonly weapons = new Map<WeaponId, THREE.Object3D>();
   /** Scanned guns use their own textured materials (no dissolve): hidden as the body dissolves. */
   private readonly scannedGuns = new Set<WeaponId>();
@@ -390,15 +519,30 @@ export class RiggedAvatar {
   private readonly weaponDissolve: { value: number };
   private readonly materials: THREE.Material[] = [];
   private readonly spine: (THREE.Object3D | null)[];
+  private readonly headBone: THREE.Object3D | null;
+  private readonly leftMid: THREE.Object3D | null;
+  /** Left-hand finger chains (index, middle, ring, pinky; three joints each) for the grip curl. */
+  private readonly leftFingers: THREE.Object3D[][] = [];
   private readonly spineRest: THREE.Quaternion[];
   private readonly variant: Variant;
   private currentWeapon: WeaponId | null = null;
   private phase = Math.random();
   private idlePhase = Math.random();
+  /** Smoothed blend scalars: airborne, landing, slide, upward-jump share of the air weight. */
   private air = 0;
-  private jumpT = -1;
-  private lastJumpT = 0.5;
-  private wasGrounded = true;
+  private landW = 0;
+  private slideW = 0;
+  private upShare = 0;
+  /** Seconds off the ground (with a short grace so step flicker doesn't count), since a jump started, landing, slide, hit. */
+  private airTime = 0;
+  private jumpUpT = -1;
+  private landT = -1;
+  private slideT = 0;
+  private hitT = -1;
+  private readonly dirW = new Float32Array(8);
+  private readonly target = new Map<ClipKey, number>();
+  private readonly targetUp = new Map<ClipKey, number>();
+  private readonly weightsUp = new Map<ClipKey, number>();
   private reloadW = 0;
   private reloadClock = -1;
   private aimW = 0;
@@ -448,7 +592,7 @@ export class RiggedAvatar {
       const conv = (m: THREE.Material) => {
         let out = cache.get(m);
         if (!out) {
-          cache.set(m, (out = operatorMaterial(m, this.dissolve, v.unit, this.rim)));
+          cache.set(m, (out = operatorMaterial(m, this.dissolve, v.unit, this.rim, this.studio)));
           this.materials.push(out);
         }
         return out;
@@ -462,9 +606,12 @@ export class RiggedAvatar {
     });
 
     this.mixer = new THREE.AnimationMixer(this.model);
-    for (const k of [...LOCO, "jump", "fire", "reload"] as ClipKey[]) {
-      const lc = v.lower.get(k),
-        uc = v.upper.get(k);
+    // Lower layer: legs + hips; upper layer: spine up (see isUpperTrack). Reload and hit
+    // reactions exist only as upper clips, the slide only as a lower one.
+    const keys = [...BASE_KEYS, "jumpUp", "jumpLoop", "jumpDown", "slide", "hit", "reload"] as ClipKey[];
+    for (const k of keys) {
+      const lc = k === "hit" || k === "reload" ? undefined : v.lower.get(k);
+      const uc = k === "slide" ? undefined : v.upper.get(k);
       if (lc) this.lower.set(k, this.mixer.clipAction(lc).play().setEffectiveWeight(0));
       if (uc) this.upper.set(k, this.mixer.clipAction(uc).play().setEffectiveWeight(0));
       this.weights.set(k, 0);
@@ -477,6 +624,14 @@ export class RiggedAvatar {
       this.death.clampWhenFinished = true;
     }
     this.spine = ["Spine1", "Spine2", "Neck"].map((b) => findBone(this.model, b));
+    // This rig has no Spine2: its share of the aim pitch / twist goes to the base Spine instead.
+    if (!this.spine[1]) this.spine[1] = findBone(this.model, "Spine");
+    this.headBone = findBone(this.model, "Head");
+    this.leftMid = findBone(this.model, "LeftHandMiddle1");
+    for (const f of ["Index", "Middle", "Ring", "Pinky"]) {
+      const chain = [1, 2, 3, 4].map((i) => findBone(this.model, `LeftHand${f}${i}`));
+      if (chain.every(Boolean)) this.leftFingers.push(chain as THREE.Object3D[]);
+    }
     this.spineRest = this.spine.map((b) => (b ? b.quaternion.clone() : new THREE.Quaternion()));
     this.procedural = !lib.animated;
     for (const n of ["Hips", "Spine", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"]) {
@@ -502,7 +657,7 @@ export class RiggedAvatar {
         });
       else this.scannedGuns.delete(wid); // the LOD uses weaponMat, which dissolves with the body
       mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(v.grip.get(wid) ?? new THREE.Matrix4());
+      mesh.matrix.copy((showcase ? v.gripIdle : v.grip).get(wid) ?? new THREE.Matrix4());
       mesh.castShadow = true;
       mesh.visible = false;
       hand?.add(mesh);
@@ -538,6 +693,8 @@ export class RiggedAvatar {
   onShot() {
     this.recoil = 1;
     this.sinceShot = 0;
+    // Shoulder the gun at once: easing in from the run carry showed as a swing on the first shots.
+    this.aimW = 1;
   }
 
   /** Hit reaction (visual only): the torso snaps away from the shot; a kill shoves the body back. */
@@ -553,8 +710,14 @@ export class RiggedAvatar {
     this.flinchDir.set(dx / len, 0, dz / len);
     const k = Math.min(1, amount / 35);
     this.flinch = Math.min(1, this.flinch + 0.55 + 0.45 * k);
+    this.hitT = 0;
     if (headshot) this.flinchHead = 1;
     if (lethal) this.knockV.copy(this.flinchDir).multiplyScalar(2.2 + 2.5 * k);
+  }
+
+  /** Lobby: soft key + fill light on the operator (0 = off; matches never use it). */
+  setStudioLight(strength: number) {
+    this.studio.value = strength;
   }
 
   /** Team identification: rim light in `color` at `strength` (0 = off). */
@@ -603,11 +766,14 @@ export class RiggedAvatar {
     }
     this.bodyMotion(p, yaw, dt);
 
-    // Local velocity → directional weights.
+    const v = this.variant;
+    const T = this.target;
+    T.clear();
+
+    // Local velocity relative to the legs' facing (bodyMotion), not the aim.
     const vx = p.vel.x,
       vz = p.vel.z;
     const speed = Math.hypot(vx, vz);
-    // Leg clips follow the legs' facing (bodyMotion), not the aim.
     const sy = Math.sin(this.bodyYaw),
       cy = Math.cos(this.bodyYaw);
     const fwd = -(sy * vx + cy * vz);
@@ -615,60 +781,113 @@ export class RiggedAvatar {
     const moving = THREE.MathUtils.smoothstep(speed, 0.25, 1.4);
     // Crouch blends continuously between the standing and crouched sets (a hard switch at
     // half-crouch snapped the legs ~20 cm in one frame).
-    const cw = p.sliding ? 1 : THREE.MathUtils.smoothstep(p.crouch, 0.15, 0.85);
-    const target: Partial<Record<ClipKey, number>> = {};
-    target.crouchIdle = cw * (1 - moving * (p.sliding ? 0 : 1));
-    target.crouchWalk = cw * (p.sliding ? 0 : moving);
-    {
-      let wF = Math.max(0, fwd),
-        wB = Math.max(0, -fwd),
-        wR = Math.max(0, side),
-        wL = Math.max(0, -side);
-      const sum = wF + wB + wR + wL || 1;
-      wF /= sum;
-      wB /= sum;
-      wR /= sum;
-      wL /= sum;
-      const fast = THREE.MathUtils.smoothstep(speed, 2.6, 4.6);
-      const st = 1 - cw;
-      target.idle = st * (1 - moving);
-      // Running is ~10 m/s by default now: past ~7.5 m/s the sprint cycle matches the feet.
-      const sprinty = p.sprinting || speed > 7.5;
-      target.sprint = st * (sprinty ? wF * moving : 0);
-      target.run = st * (sprinty ? 0 : wF * moving * fast);
-      target.walk = st * (sprinty ? 0 : wF * moving * (1 - fast));
-      target.walkBack = st * wB * moving;
-      target.strafeR = st * wR * moving;
-      target.strafeL = st * wL * moving;
-    }
-    for (const k of LOCO) this.weights.set(k, damp(this.weights.get(k) ?? 0, target[k] ?? 0, 10, dt));
+    const cw = THREE.MathUtils.smoothstep(p.crouch, 0.15, 0.85);
+    const st = 1 - cw;
 
-    // Phase-synced locomotion: one normalised cycle drives every moving clip.
+    // Direction: two neighbouring 45° sectors share the weight.
+    let sector = speed > 0.05 ? Math.atan2(side, fwd) / (Math.PI / 4) : 0;
+    if (sector < 0) sector += 8;
+    const i0 = Math.floor(sector) % 8;
+    const f = sector - Math.floor(sector);
+    this.dirW.fill(0);
+    this.dirW[i0] = 1 - f;
+    this.dirW[(i0 + 1) % 8] += f;
+
+    // Gait by speed: walk → run past ~2 m/s, run → sprint past ~5 m/s (the default run is 7.5 m/s).
+    const toRun = THREE.MathUtils.smoothstep(speed, 1.2, 3.0);
+    const toSprint = THREE.MathUtils.smoothstep(speed, 4.8, 6.8);
+    const gWalk = 1 - toRun,
+      gRun = toRun * (1 - toSprint),
+      gSprint = toRun * toSprint;
+
+    const still = 1 - moving;
+    const aimIdle = this.aimW;
+    T.set("idle", st * still * (1 - aimIdle));
+    T.set("aimIdle", st * still * aimIdle);
+    T.set("crouchIdle", cw * still);
+    for (let d = 0; d < 8; d++) {
+      const wd = this.dirW[d] * moving;
+      if (wd < 1e-4) continue;
+      this.addGait("walk", d, st * wd * gWalk);
+      this.addGait("run", d, st * wd * gRun);
+      this.addGait("sprint", d, st * wd * gSprint);
+      this.addGait("crouch", d, cw * wd);
+    }
+    // Upper layer: the sprint clips carry the rifle low, so while aiming / firing the upper body
+    // takes the aimed run clip of the same direction instead (the legs keep the sprint).
+    const TU = this.targetUp;
+    TU.clear();
+    for (const [k, w] of T) {
+      const d = DIR_OF.get(k);
+      if (GAIT_OF.get(k) === "sprint" && d !== undefined && this.upper.has(KEY.run[d])) {
+        TU.set(k, (TU.get(k) ?? 0) + w * (1 - this.aimW));
+        TU.set(KEY.run[d], (TU.get(KEY.run[d]) ?? 0) + w * this.aimW);
+      } else TU.set(k, (TU.get(k) ?? 0) + w);
+    }
+    let base = 0,
+      baseU = 0;
+    for (const k of BASE_KEYS) {
+      if (!this.lower.has(k) && !this.upper.has(k)) continue;
+      const w = damp(this.weights.get(k) ?? 0, T.get(k) ?? 0, 10, dt);
+      this.weights.set(k, w);
+      base += w;
+      const wu = damp(this.weightsUp.get(k) ?? 0, TU.get(k) ?? 0, 10, dt);
+      this.weightsUp.set(k, wu);
+      baseU += wu;
+    }
+    // A mixer blends toward the bind pose when a bone's weights sum below one: keep them at one.
+    if (base < 1e-4) {
+      this.weights.set("idle", 1);
+      base = 1;
+    }
+    if (baseU < 1e-4) {
+      this.weightsUp.set("idle", 1);
+      baseU = 1;
+    }
+    const baseNorm = 1 / base,
+      baseNormU = 1 / baseU;
+
+    // Phase-synced locomotion: one normalised cycle drives every moving clip; each clip's
+    // own foot anchor is shifted onto it, and the rate follows the real ground speed.
     let rate = 0,
       wsum = 0;
-    for (const k of LOCO) {
-      const nom = NOMINAL[k];
-      const w = this.weights.get(k)!;
-      const clip = this.variant.lower.get(k);
-      if (!nom || !clip || w < 1e-3) continue;
-      rate += w * THREE.MathUtils.clamp(speed / nom, 0.6, 1.9) / clip.duration;
+    for (const k of GAIT_KEYS) {
+      const w = this.weights.get(k) ?? 0;
+      const clip = v.lower.get(k);
+      if (w < 1e-3 || !clip) continue;
+      const nom = v.speeds.get(k) ?? 1;
+      rate += (w * THREE.MathUtils.clamp(speed / nom, 0.5, RATE_MAX[GAIT_OF.get(k)!])) / clip.duration;
       wsum += w;
     }
     if (wsum > 0) this.phase = (this.phase + (rate / wsum) * dt) % 1;
-    this.idlePhase = (this.idlePhase + dt / Math.max(0.5, this.variant.lower.get("idle")?.duration ?? 2)) % 1;
+    this.idlePhase = (this.idlePhase + dt / Math.max(0.5, v.lower.get("idle")?.duration ?? 2)) % 1;
 
-    // Airborne: the jump clip's flight section.
-    const jc = this.variant.lower.get("jump");
-    if (!p.grounded && this.wasGrounded && p.vel.y > 2) this.jumpT = 0.22;
-    if (p.grounded) this.jumpT = -1;
-    else if (this.jumpT >= 0 && jc) this.jumpT = Math.min(0.58, this.jumpT + dt / jc.duration);
-    // While the jump fades out after landing, hold the last flight pose (not a fresh one).
-    if (this.jumpT >= 0) this.lastJumpT = this.jumpT;
-    else if (!p.grounded) this.lastJumpT = 0.5;
-    this.wasGrounded = p.grounded;
-    this.air = damp(this.air, p.grounded || p.sliding ? 0 : 1, 12, dt);
+    // Airborne (a few ticks off the ground, so step flicker doesn't count), jump-up → loop → landing.
+    if (p.grounded) {
+      if (this.airTime > 0.22) this.landT = 0;
+      if (this.airTime > 0) this.jumpUpT = -1;
+      this.airTime = 0;
+    } else {
+      if (this.airTime === 0 && p.vel.y > 2) this.jumpUpT = 0;
+      this.airTime += dt;
+      if (this.jumpUpT >= 0) this.jumpUpT += dt;
+    }
+    const airborne = this.airTime > 0.09 && !p.sliding;
+    const upDur = v.lower.get("jumpUp")?.duration ?? 0.5;
+    const loopDur = v.lower.get("jumpLoop")?.duration ?? 0.9;
+    const downDur = v.lower.get("jumpDown")?.duration ?? 0.6;
+    this.air = damp(this.air, airborne ? 1 : 0, airborne ? 16 : 22, dt);
+    this.upShare = damp(this.upShare, airborne && this.jumpUpT >= 0 && this.jumpUpT < upDur * 0.9 ? 1 : 0, 24, dt);
+    if (this.landT >= 0) {
+      this.landT += dt;
+      if (this.landT > downDur) this.landT = -1;
+    }
+    this.landW = damp(this.landW, this.landT >= 0 && this.landT < downDur * 0.6 && !airborne ? 1 : 0, 18, dt);
+    this.slideW = damp(this.slideW, p.sliding ? 1 : 0, 14, dt);
+    this.slideT = p.sliding ? this.slideT + dt : 0;
+    if (this.hitT >= 0) this.hitT += dt;
 
-    // Upper-body overrides.
+    // Upper-body overrides: reload (synced to the sim's reload progress), hit reaction.
     // Online, remote snapshots carry only a reloading flag: time the clip locally.
     const reloading = p.reload >= 0;
     if (reloading && this.reloadClock < 0) this.reloadClock = 0;
@@ -676,46 +895,83 @@ export class RiggedAvatar {
     else this.reloadClock += dt;
     const reloadP = reloading ? Math.min(1, this.reloadClock / WEAPONS[p.weapon].reloadTime) : 0;
     this.reloadW = damp(this.reloadW, reloading && p.weapon !== "sting" ? 1 : 0, 12, dt);
-    this.aimW = damp(this.aimW, !p.sprinting && (p.ads > 0.4 || this.sinceShot < 0.8) ? 1 : 0, 10, dt);
-    const over = Math.min(1, this.reloadW + this.aimW * (1 - this.reloadW));
+    // Gun on the aim (IK correction below): snap up fast, ease back out.
+    // In matches the gun is always on the crosshair (third-person view: the barrel must point where the
+    // shots go while standing, running or shooting); the lobby model keeps its relaxed idle.
+    const aimWant = !this.showcase || this.holdAim || p.ads > 0.4 || this.sinceShot < 0.8 ? 1 : 0;
+    this.aimW = damp(this.aimW, aimWant, aimWant > this.aimW ? 30 : 8, dt);
+    const hitDur = 0.8;
+    const hitEnv = this.hitT >= 0 && this.hitT < hitDur ? Math.min(1, this.hitT / 0.06) * (1 - THREE.MathUtils.smoothstep(this.hitT, 0.3, hitDur)) : 0;
+    const overH = hitEnv * (1 - this.reloadW);
+    const over = Math.min(1, this.reloadW + overH);
 
-    for (const k of LOCO) {
-      const w = this.weights.get(k)! * (1 - this.air);
-      const clip = this.variant.lower.get(k);
-      const t = clip ? (k === "idle" || k === "crouchIdle" ? this.idlePhase : this.phase) * clip.duration : 0;
+    // Weights. Lower layer: [ground: loco / slide] [land] [air]; upper layer: the same without the
+    // slide, then (1 - over) of it plus the overrides. Every set sums to one.
+    const ground = (1 - this.air) * (1 - this.landW);
+    const lowLoco = ground * (1 - this.slideW) * baseNorm;
+    const upLoco = ground * (1 - over) * baseNormU;
+    for (const k of BASE_KEYS) {
+      const w = this.weights.get(k) ?? 0;
       const lo = this.lower.get(k),
         up = this.upper.get(k);
+      const clip = v.lower.get(k);
+      let t = 0;
+      if (clip) {
+        const g = GAIT_OF.get(k);
+        t = (g ? (this.phase + (v.phases.get(k) ?? 0)) % 1 : this.idlePhase) * clip.duration;
+      }
       if (lo) {
-        lo.setEffectiveWeight(w);
+        lo.setEffectiveWeight(w * lowLoco);
         lo.time = t;
       }
       if (up) {
-        up.setEffectiveWeight(w * (1 - over));
+        up.setEffectiveWeight((this.weightsUp.get(k) ?? 0) * upLoco);
         up.time = t;
       }
     }
-    const jl = this.lower.get("jump"),
-      ju = this.upper.get("jump");
-    const jt = (this.jumpT >= 0 ? this.jumpT : this.lastJumpT) * (jc?.duration ?? 1);
-    if (jl) {
-      jl.setEffectiveWeight(this.air);
-      jl.time = jt;
-    }
-    if (ju) {
-      ju.setEffectiveWeight(this.air * (1 - over));
-      ju.time = jt;
+    const setAir = (k: ClipKey, wl: number, t: number) => {
+      const lo = this.lower.get(k),
+        up = this.upper.get(k);
+      if (lo) {
+        lo.setEffectiveWeight(wl);
+        lo.time = t;
+      }
+      if (up) {
+        up.setEffectiveWeight(wl * (1 - over));
+        up.time = t;
+      }
+    };
+    setAir("jumpUp", this.air * this.upShare, Math.min(Math.max(0, this.jumpUpT), upDur));
+    setAir("jumpLoop", this.air * (1 - this.upShare), Math.max(0, this.airTime - (this.jumpUpT >= 0 ? upDur : 0)) % loopDur);
+    setAir("jumpDown", (1 - this.air) * this.landW, Math.min(Math.max(0, this.landT), downDur));
+    const sl = this.lower.get("slide");
+    if (sl) {
+      sl.setEffectiveWeight(ground * this.slideW);
+      sl.time = Math.min(this.slideT, SLIDE_HOLD * sl.getClip().duration);
     }
     const rl = this.upper.get("reload");
     if (rl) {
       rl.setEffectiveWeight(this.reloadW);
       rl.time = reloadP * rl.getClip().duration;
     }
-    const fu = this.upper.get("fire");
-    if (fu) {
-      fu.setEffectiveWeight(this.aimW * (1 - this.reloadW));
-      fu.time = 0.04 * fu.getClip().duration;
+    const hu = this.upper.get("hit");
+    if (hu) {
+      hu.setEffectiveWeight(overH);
+      hu.time = Math.min(Math.max(0, this.hitT), hu.getClip().duration);
     }
     this.finish(yaw, pitch, dt);
+  }
+
+  /** Add `w` to a gait's clip for direction sector `d`; a gait without that diagonal splits it between the cardinals. */
+  private addGait(g: Gait, d: number, w: number) {
+    if (w < 1e-5) return;
+    const key = KEY[g][d];
+    const parts = DIR_PARTS[d];
+    if (!this.lower.has(key) && !this.upper.has(key) && parts) {
+      for (const c of parts) this.addGait(g, c, w * 0.5);
+      return;
+    }
+    this.target.set(key, (this.target.get(key) ?? 0) + w);
   }
 
   /**
@@ -773,6 +1029,7 @@ export class RiggedAvatar {
     // driving these bones (a posed model) the addition would otherwise pile up every frame.
     for (let i = 0; i < this.spine.length; i++) this.spine[i]?.quaternion.copy(this.spineRest[i]);
     this.mixer.update(dt);
+    if (this.deathT < 0 && !this.showcase) this.uprightTorso();
     this.recoil = damp(this.recoil, 0, 18, dt);
     this.flinch = damp(this.flinch, 0, 9, dt);
     this.flinchHead = damp(this.flinchHead, 0, 10, dt);
@@ -814,12 +1071,134 @@ export class RiggedAvatar {
         b.quaternion.premultiply(_q1.setFromAxisAngle(local, this.flinch * (i === 0 ? 0.16 : 0.12) + (i === 1 ? this.flinchHead * 0.25 : 0)));
       }
     }
+    if (this.deathT < 0) this.holdOnAim(yaw, pitch);
     const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
-    if (gun) {
-      gun.updateWorldMatrix(true, false);
-      this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gun.matrixWorld);
+    if (gun) this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gunWorld(gun));
+  }
+
+  /**
+   * Keeps the torso close to upright: the head's forward offset from the hips (along the
+   * legs' facing) is measured after the mixer and any lean past LEAN_MAX is taken back out
+   * through the lower spine. Ground only (the slide is a lunge, jumps are free).
+   */
+  private uprightTorso() {
+    const hips = this.rig.Hips,
+      head = this.headBone;
+    const g = (1 - this.air) * (1 - this.slideW) * (1 - this.landW);
+    if (!hips || !head || g < 0.01) return;
+    hips.updateWorldMatrix(true, false);
+    head.updateWorldMatrix(true, false);
+    const d = _vA.setFromMatrixPosition(head.matrixWorld).sub(_vB.setFromMatrixPosition(hips.matrixWorld));
+    const by = Number.isNaN(this.bodyYaw) ? this.root.rotation.y : this.bodyYaw;
+    const lean = Math.atan2(-(Math.sin(by) * d.x + Math.cos(by) * d.z), d.y);
+    const excess = lean - LEAN_MAX;
+    if (excess <= 0) return;
+    const right = _v1.set(Math.cos(by), 0, -Math.sin(by));
+    const ang = excess * g;
+    // The spine pivots sit above the hips, so a turn of the chest moves the head ~0.8 of that angle
+    // as seen from the hips: 1.25 gain. The neck takes most of it back so the face stays level.
+    const total = ang * 1.25;
+    rotateAxis(this.spine[1], right, total * 0.5);
+    rotateAxis(this.spine[0], right, total * 0.5);
+    rotateAxis(this.spine[2], right, -total * 0.7);
+  }
+
+  /**
+   * Hands on the gun. The clips already carry the rifle, so this is only a correction:
+   *  - aiming / firing (aimW): the gun's world rotation is compared with the aim (yaw, pitch,
+   *    no roll) and the residual, limited to IK_MAX, is applied to the right arm about the
+   *    shoulder (the hand carries the gun, so the gun lands exactly on the aim);
+   *  - always (except while reloading): the left hand goes back onto the handguard (the pistol's
+   *    support grip) with two-bone IK, since the clips' hands only roughly fit this weapon.
+   */
+  private holdOnAim(yaw: number, pitch: number) {
+    const R = this.rig;
+    const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
+    const ra = R.RightArm,
+      la = R.LeftArm,
+      lf = R.LeftForeArm,
+      lh = R.LeftHand;
+    if (!gun || !ra || !la || !lf || !lh || !this.currentWeapon) return;
+    const wR = this.aimW * (1 - this.reloadW);
+    const wL = 1 - this.reloadW;
+    this.aimError = 0;
+    if (wR > 0.01) {
+      const aimQ = _qAim.setFromEuler(_eAim.set(pitch + this.recoil * 0.016, yaw, 0, "YXZ"));
+      // Residual: aim · gun⁻¹ (a world rotation), clamped, then weighted.
+      gunWorld(gun).decompose(_vA, _qA, _vScl);
+      const resid = _qB.copy(aimQ).multiply(_qA.invert());
+      if (resid.w < 0) resid.set(-resid.x, -resid.y, -resid.z, -resid.w);
+      this.aimError = 2 * Math.acos(Math.min(1, resid.w));
+      const k = Math.min(1, IK_MAX / Math.max(1e-6, this.aimError)) * wR;
+      resid.slerp(_qYaw.identity(), 1 - k);
+      rotateWorld(ra, resid);
+    }
+    if (wL > 0.01) {
+      this.ikSave[0].copy(la.quaternion);
+      this.ikSave[1].copy(lf.quaternion);
+      const support = _vB.copy(weaponSpec(this.currentWeapon, true).supportGrip).applyMatrix4(gunWorld(gun));
+      const yawQ = _qYaw.setFromAxisAngle(_vUp.set(0, 1, 0), yaw);
+      _vPole.set(-0.6, -0.8, 0.1).applyQuaternion(yawQ);
+      // The support point is where the palm closes on the gun, not where the wrist goes: solve the wrist
+      // for the target minus the wrist-to-palm offset (twice, the hand turns a little with the forearm).
+      this.ikSave[2].copy(lh.quaternion);
+      solveTwoBone(la, lf, lh, support, _vPole);
+      const rel = this.variant.leftRel;
+      // Hand orientation: the clip's own grip, carried onto the gun's frame (palm under the handguard).
+      const turnHand = () => {
+        if (!rel || !lh.parent) return;
+        _qA.setFromRotationMatrix(_m1.extractRotation(gunWorld(gun))).multiply(rel);
+        lh.parent.updateWorldMatrix(true, false);
+        _qB.setFromRotationMatrix(_m1.extractRotation(lh.parent.matrixWorld)).invert();
+        lh.quaternion.copy(_qB.multiply(_qA));
+      };
+      turnHand();
+      for (let it = 0; it < 2 && this.leftMid; it++) {
+        lh.updateWorldMatrix(true, false);
+        const w = _vC.setFromMatrixPosition(lh.matrixWorld);
+        const off = palm(lh, this.leftMid, _vD).sub(w);
+        solveTwoBone(la, lf, lh, _vE.copy(support).sub(off), _vPole);
+        turnHand();
+      }
+      if (wL < 0.999) {
+        la.quaternion.slerpQuaternions(this.ikSave[0], _qB.copy(la.quaternion), wL);
+        lf.quaternion.slerpQuaternions(this.ikSave[1], _qB.copy(lf.quaternion), wL);
+        lh.quaternion.slerpQuaternions(this.ikSave[2], _qB.copy(lh.quaternion), wL);
+      }
     }
   }
+  /**
+   * Closes the support hand's fingers around the handguard: each finger joint turns about the axis
+   * across the finger and the palm normal (world space, so the rig's bone axes don't matter).
+   */
+  private curlLeft(w: number) {
+    const lh = this.rig.LeftHand;
+    const chains = this.leftFingers;
+    if (!lh || chains.length < 4 || w < 0.01) return;
+    lh.updateWorldMatrix(true, true);
+    const W = _vA.setFromMatrixPosition(lh.matrixWorld);
+    const I = _vB.setFromMatrixPosition(chains[0][0].matrixWorld);
+    const K = _vC.setFromMatrixPosition(chains[3][0].matrixWorld);
+    // Palm normal (out of the palm, toward the gun): the sign is fixed by the left hand's chirality.
+    const n = _vD.copy(I).sub(W).cross(_vE.copy(K).sub(W)).normalize().multiplyScalar(LEFT_PALM_SIGN);
+    for (const chain of chains) {
+      for (let j = 0; j < 3; j++) {
+        const b = chain[j];
+        b.updateWorldMatrix(true, false);
+        chain[j + 1].updateWorldMatrix(true, false);
+        const d = _v1.setFromMatrixPosition(chain[j + 1].matrixWorld).sub(_v2.setFromMatrixPosition(b.matrixWorld));
+        if (d.lengthSq() < 1e-10) continue;
+        const axis = _v3.copy(d).normalize().cross(n);
+        if (axis.lengthSq() < 1e-8) continue;
+        rotateWorld(b, _q1.setFromAxisAngle(axis.normalize(), FINGER_CURL[j] * w));
+      }
+    }
+  }
+  /** Lobby model: stand in the shouldered, aimed idle instead of the relaxed one. */
+  holdAim = false;
+  /** Angle (rad) the clip's gun was off the aim before the correction (dev / measurement). */
+  aimError = 0;
+  private readonly ikSave = Array.from({ length: 3 }, () => new THREE.Quaternion());
 
   /**
    * Code-driven animation for rigged models without clips: the same gait, crouch, jump,
@@ -942,10 +1321,7 @@ export class RiggedAvatar {
       const leftTarget = support.applyMatrix4(G);
       solveTwoBone(R.LeftArm, R.LeftForeArm, R.LeftHand, leftTarget, poleL);
     }
-    if (gun) {
-      gun.updateWorldMatrix(true, false);
-      this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gun.matrixWorld);
-    }
+    if (gun) this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gunWorld(gun));
   }
 
   /** No death clip: the body topples back (or forward) at the hips and settles. */

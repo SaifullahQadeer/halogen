@@ -6,22 +6,8 @@ export interface Vec3 {
 }
 
 export const vec3 = (x = 0, y = 0, z = 0): Vec3 => ({ x, y, z });
-export const copyVec = (out: Vec3, a: Vec3): Vec3 => {
-  out.x = a.x;
-  out.y = a.y;
-  out.z = a.z;
-  return out;
-};
-export const setVec = (out: Vec3, x: number, y: number, z: number): Vec3 => {
-  out.x = x;
-  out.y = y;
-  out.z = z;
-  return out;
-};
 export const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
-export const lengthOf = (a: Vec3) => Math.hypot(a.x, a.y, a.z);
 export const distance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-export const distanceXZ = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
 export const normalize = (out: Vec3, a: Vec3): Vec3 => {
   const l = Math.hypot(a.x, a.y, a.z) || 1;
   out.x = a.x / l;
@@ -43,18 +29,6 @@ export const angleDelta = (from: number, to: number): number => {
 };
 
 export const lerpAngle = (a: number, b: number, t: number) => a + angleDelta(a, b) * t;
-
-/**
- * Forward direction for a yaw/pitch pair. Yaw 0 looks down -Z (Three.js
- * convention); positive pitch looks up.
- */
-export const viewDirection = (yaw: number, pitch: number, out: Vec3 = vec3()): Vec3 => {
-  const cp = Math.cos(pitch);
-  out.x = -Math.sin(yaw) * cp;
-  out.y = Math.sin(pitch);
-  out.z = -Math.cos(yaw) * cp;
-  return out;
-};
 
 /** Stateless 32-bit hash → [0, 1). Deterministic across JS engines. */
 export const hash01 = (a: number, b: number, c = 0): number => {

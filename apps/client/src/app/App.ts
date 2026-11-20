@@ -21,8 +21,10 @@ import { NetworkSession } from "../session/NetworkSession";
 import type { Session } from "../session/Session";
 import { h } from "../ui/dom";
 import { MainMenu, type Section } from "../ui/MainMenu";
+import { selectWeapon } from "../ui/WeaponSelect";
 
-type State = "loading" | "menu" | "match";
+/** "pick": the arena flies by behind the weapon window, before the match starts. */
+type State = "loading" | "menu" | "pick" | "match";
 
 /** Yield to the browser so progress paints; rAF stalls in background tabs, so fall back to a timer. */
 const nextFrame = () =>
@@ -141,7 +143,7 @@ export class App {
         get game() {
           return self.game;
         },
-        deploy: (bots = 5) => this.startMatch({ ...this.settings.data.match, botCount: bots }, this.settings.data.playerName),
+        deploy: (bots = 5) => this.startMatch({ ...this.settings.data.match, botCount: bots }, this.settings.data.playerName, false),
         /** Load a map by id (dev). */
         loadMap: (id: string) => this.switchMap(id),
         /** Dev: render every map from `views[id]` (or its first showcase point) and save public/maps/<id>.jpg. */
@@ -247,7 +249,7 @@ export class App {
   private syncStage() {
     if (!this.stage) return;
     const d = this.settings.data;
-    this.stage.setLook(d.loadout.primary, d.match.mode === "tdm" ? TEAM_COLORS[0] : 0x3fe0d0);
+    this.stage.setLook(d.lobbyGun || d.loadout.primary, d.match.mode === "tdm" ? TEAM_COLORS[0] : 0x3fe0d0);
   }
 
   private showMenu(section: Section = "play") {
@@ -310,10 +312,25 @@ export class App {
     overlay.remove();
   }
 
-  private async startMatch(match: MatchSettings, name: string) {
+  /** Offline match: load the arena, ask for the weapons over it (`askWeapon`), then deploy. */
+  private async startMatch(match: MatchSettings, name: string, askWeapon = true) {
     this.audio.unlock();
     this.lastMatch = { match, name };
     await this.switchMap(match.mapId);
+    if (askWeapon) {
+      // Leave the lobby: the arena flies by behind the weapon window.
+      this.menu?.dispose();
+      this.menu = null;
+      this.stage?.hide(true);
+      this.state = "pick";
+      this.gfx.showViewmodel = false;
+      const ok = await selectWeapon(this.ui, this.settings, { onMap: true });
+      if (!ok) {
+        this.stage?.hide(false);
+        this.showMenu("play");
+        return;
+      }
+    }
     this.runSession(new LocalSession(match, name, this.settings.data.loadout));
   }
 
@@ -354,7 +371,8 @@ export class App {
     this.game?.dispose();
     this.game = null;
     if (again && this.lastMatch && !online) {
-      this.startMatch(this.lastMatch.match, this.lastMatch.name);
+      // Play again: startMatch asks for the weapon over the arena first.
+      void this.startMatch(this.lastMatch.match, this.lastMatch.name);
     } else {
       this.showMenu(online ? "online" : "play");
     }
@@ -375,6 +393,9 @@ export class App {
     } else if (this.state === "menu") {
       if (this.stage) this.stage.update(dt);
       else this.menuCamera(dt);
+      this.gfx.effects.update(dt);
+    } else if (this.state === "pick") {
+      this.menuCamera(dt);
       this.gfx.effects.update(dt);
     }
     if (render) this.gfx.render(now / 1000, dt);

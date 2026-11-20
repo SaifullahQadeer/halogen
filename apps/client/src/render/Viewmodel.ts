@@ -10,6 +10,8 @@ export interface ViewmodelState {
   sliding: boolean;
   speed: number;
   grounded: boolean;
+  /** Sideways speed relative to the view, -1 (left) .. 1 (right). */
+  strafe: number;
   reload: number;
   draw: number;
   alive: boolean;
@@ -20,11 +22,13 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 
 const KICK: Record<WeaponId, { z: number; rot: number }> = {
-  vanta: { z: 0.024, rot: 0.034 },
+  vanta: { z: 0.03, rot: 0.045 },
   breaker: { z: 0.09, rot: 0.2 },
   ravager: { z: 0.06, rot: 0.13 },
   lance: { z: 0.08, rot: 0.16 },
   sting: { z: 0.035, rot: 0.11 },
+  hornet: { z: 0.026, rot: 0.04 },
+  mp40: { z: 0.03, rot: 0.05 },
 };
 
 const flashTexture = () => {
@@ -71,6 +75,11 @@ export class Viewmodel {
   private bobPhase = 0;
   private sway = new THREE.Vector2();
   private sprintT = 0;
+  private runT = 0;
+  private slideT = 0;
+  private strafeT = 0;
+  /** 1 while firing (and shortly after): the run pose gives way to the shouldered gun. */
+  private fireT = 0;
   private adsT = 0;
   private kickZ = 0;
   private kickZv = 0;
@@ -176,9 +185,21 @@ export class Viewmodel {
     if (s.weapon !== this.currentId) this.setWeapon(s.weapon);
     const m = this.current!;
     const def = WEAPONS[s.weapon];
-    this.adsT = damp(this.adsT, s.ads, 30, dt);
+    // The sim already ramps ADS over its aim time (and ClientGame interpolates it between ticks):
+    // no extra easing here, it only delayed the sight reaching the crosshair.
+    this.adsT = s.ads;
     const ads = this.adsT * this.adsT * (3 - 2 * this.adsT);
     this.sprintT = damp(this.sprintT, s.sprinting && s.reload < 0 ? 1 : 0, 9, dt);
+    // Humans never send Btn.Sprint (running is the default speed), so the run pose follows speed.
+    const firing = this.sinceShot < 0.4;
+    this.fireT = damp(this.fireT, firing ? 1 : 0, firing ? 30 : 5, dt);
+    const running = s.grounded && !s.sliding && s.reload < 0 && s.speed > 3.5 ? clamp01((s.speed - 3.5) / 3.5) : 0;
+    this.runT = damp(this.runT, running, 9, dt);
+    this.slideT = damp(this.slideT, s.sliding ? 1 : 0, 12, dt);
+    this.strafeT = damp(this.strafeT, s.strafe, 8, dt);
+    const run = this.runT * (1 - ads) * (1 - this.fireT);
+    const slide = this.slideT * (1 - ads);
+    const tilt = this.strafeT * (1 - ads);
 
     // Movement bob.
     if (s.grounded && !s.sliding) this.bobPhase += dt * s.speed * 1.3;
@@ -257,14 +278,14 @@ export class Viewmodel {
     const py = hipY + (-m.sightY - hipY) * ads;
     const pz = hipZ + (m.adsZ - hipZ) * ads;
     this.rig.position.set(
-      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02,
-      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05 + thumb * 0.012,
-      pz + this.kickZ + sprint * 0.03 - thumb * 0.01,
+      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02 - run * 0.025 - slide * 0.03 - tilt * 0.012,
+      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05 + thumb * 0.012 - run * 0.02 - slide * 0.04,
+      pz + this.kickZ + sprint * 0.03 - thumb * 0.01 + run * 0.015,
     );
     this.rig.rotation.set(
-      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1 + thumb * 0.05,
-      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1,
-      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + bx * 2,
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1 + thumb * 0.05 - run * 0.05 + slide * 0.06,
+      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1 + run * 0.12 + slide * 0.1,
+      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + bx * 2 + run * 0.1 + slide * 0.3 - tilt * 0.05,
     );
 
     // Animated parts.

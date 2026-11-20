@@ -9,11 +9,11 @@ same `GameWorld` used offline; clients send intent, never results.
  InputCommand{seq,move,yaw,pitch,buttons,slot,viewTick}
    ├─ predicted locally (1-player GameWorld) ──┐
    └─ batched every 2 ticks, last 3 cmds ─────►│ sanitize → per-seat queue
-                                               │ jitter cushion (2 cmds)
+                                               │ jitter cushion (1 cmd)
                                                │ 1 cmd = 1 tick (2 when behind)
                                                │ GameWorld.step → LagHistory
-  ◄── Msg.Self (owner only, 20 Hz) ────────────┤ exact authoritative state + ack
-  ◄── schema patch (all, 20 Hz, int16) ────────┤ public player view
+  ◄── Msg.Self (owner only, 60 Hz) ────────────┤ exact authoritative state + ack
+  ◄── schema patch (all, 60 Hz, int16) ────────┤ public player view
   ◄── Msg.Event batches (30 Hz, filtered) ─────┤ shots / damage / kills / spawns
 ```
 
@@ -28,11 +28,25 @@ same `GameWorld` used offline; clients send intent, never results.
   never re-runs a stale input when a packet is late — the player is held for
   that tick instead — so prediction stays in lock-step. Measured: 0–0.03
   corrections/s per client from 0 to 200 ms RTT.
+* Input cushion: after the queue runs dry the server waits for 1 command
+  (`JITTER_CUSHION`) before consuming again. A starved tick (nothing queued)
+  holds the player exactly as their last real command left them: no neutral or
+  repeated input is injected, since either would desync the client's
+  prediction. Late commands are then caught up in order (2 per tick when more
+  than 4 are queued); past 10 queued, the oldest are dropped but their
+  Fire/Reload/FireMode/Slide presses carry over to the next command.
+* Same-tick trades: every shot of a tick is traced against the same world
+  state and the damage is applied only after all players have fired, so two
+  players who shoot each other in the same tick can both die (not decided by
+  join order).
+* Accuracy while airborne (`spread.air`) starts only after `AIR_SPREAD_DELAY`
+  (4.5 ticks of `airTime`, already in the self state), so a flickering
+  `grounded` on steps or ramps does not change the spread.
 
 ## Remote players: interpolation
 * Every schema patch is captured with its server tick. A smoothed clock
-  estimates the newest server tick; remote players render `interpTicks` (6 =
-  100 ms) behind it, plus an adaptive extra when the buffer runs dry.
+  estimates the newest server tick; remote players render `interpTicks` (3 =
+  50 ms; patches arrive every tick, `NET.patchMs` 16) behind it, plus an adaptive extra when the buffer runs dry.
 * Teleports (respawns) and life-state changes are never blended.
 
 ## Lag compensation & shot validation
@@ -53,7 +67,7 @@ same `GameWorld` used offline; clients send intent, never results.
   delta-encoded → only changed fields are sent.
 * Owner state only to its owner; damage/assist only to attacker & victim;
   predicted event types (own shots, reloads, jumps) never echoed back.
-* ≈ 8–10 KiB/s downstream per client; server tick ≈ 0.7 ms avg.
+* ≈ 12–13 KiB/s downstream per client (p95 ≈ 16–18) at the 60 Hz patch rate (was ≈ 8–10 at 30 Hz); server tick ≈ 0.6–1 ms avg.
 
 ## Lobby
 * `HalogenLobby` (extends Colyseus' `LobbyRoom`) + `enableRealtimeListing()`:

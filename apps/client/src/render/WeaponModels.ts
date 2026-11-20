@@ -249,7 +249,8 @@ const combatShotgun = (low = false): WeaponSpec => {
   return { kit: k, muzzle: V(0, 0.05, -0.66), sightY: 0.133, adsZ: -0.18, gripRight: V(0, -0.06, 0.04), supportGrip: V(0, 0.018, -0.27), ejectPort: V(0.022, 0.05, -0.012), gripAngle: 0.38 };
 };
 
-const BUILDERS: Record<WeaponId, (low?: boolean) => WeaponSpec> = { vanta: rifle, breaker: shotgun, lance: marksman, sting: pistol, ravager: combatShotgun };
+// hornet: the rifle shape until its scanned SMG model is loaded (public/models/gun-hornet.glb).
+const BUILDERS: Record<WeaponId, (low?: boolean) => WeaponSpec> = { vanta: rifle, breaker: shotgun, lance: marksman, sting: pistol, ravager: combatShotgun, hornet: rifle, mp40: rifle };
 
 const specCache = new Map<string, WeaponSpec>();
 export const weaponSpec = (id: WeaponId, low = false): WeaponSpec => {

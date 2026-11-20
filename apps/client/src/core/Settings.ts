@@ -1,4 +1,4 @@
-import { DEFAULT_LOADOUT, DEFAULT_MATCH, isValidLoadout, ROOM_LIMITS, type CreateRoomOptions, type Loadout, type MatchSettings } from "@halogen/shared";
+import { DEFAULT_LOADOUT, DEFAULT_MATCH, isValidLoadout, ROOM_LIMITS, WEAPONS, type CreateRoomOptions, type Loadout, type MatchSettings, type WeaponId } from "@halogen/shared";
 
 export type Action =
   | "forward"
@@ -72,7 +72,6 @@ export interface SettingsData {
   toggleAds: boolean;
   toggleSprint: boolean;
   viewBob: boolean;
-  cameraShake: boolean;
   /** Stylised painted art (default) instead of photo-scanned materials. Applies on reload. */
   paintedStyle: boolean;
   /** Floating damage numbers on hits. */
@@ -111,6 +110,8 @@ export interface SettingsData {
   ambienceVolume: number;
   bindings: Record<Action, string>;
   loadout: Loadout;
+  /** Gun the lobby operator holds on the home screen ("" = the equipped primary). */
+  lobbyGun: WeaponId | "";
   match: MatchSettings;
   /** Game server URL ("" = same host as the page, port 2567). */
   serverUrl: string;
@@ -121,18 +122,17 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 2,
+  version: 8,
   playerName: "Operator",
-  sensitivity: 2.0,
+  sensitivity: 4.5,
   sensitivityY: 1.0,
   adsSensitivity: 0.85,
   invertY: false,
-  fov: 100,
+  fov: 85,
   toggleCrouch: false,
   toggleAds: false,
   toggleSprint: false,
   viewBob: true,
-  cameraShake: true,
   paintedStyle: true,
   damageNumbers: true,
   tracers: false,
@@ -141,8 +141,8 @@ export const DEFAULT_SETTINGS: SettingsData = {
   minimap: true,
   minimapRotate: true,
   aimAssist: 0,
-  gunFinish: { vanta: "factory", breaker: "factory", ravager: "factory", lance: "factory", sting: "factory" },
-  crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: false, outline: true, dynamic: true },
+  gunFinish: { vanta: "factory", breaker: "factory", ravager: "factory", lance: "factory", sting: "factory", hornet: "factory", mp40: "factory" },
+  crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: true, outline: true, dynamic: true },
   quality: "high",
   qualityAuto: true,
   renderScale: 1,
@@ -154,6 +154,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   ambienceVolume: 0.5,
   bindings: { ...DEFAULT_BINDINGS },
   loadout: { ...DEFAULT_LOADOUT },
+  lobbyGun: "",
   match: { ...DEFAULT_MATCH },
   serverUrl: "",
   online: {
@@ -201,11 +202,24 @@ export class Settings {
     // v2: dynamic resolution became off by default; switch it off once for existing players too.
     const v = typeof (stored as { version?: unknown } | null)?.version === "number" ? (stored as { version: number }).version : 1;
     this.data.version = DEFAULT_SETTINGS.version;
-    if (stored && v < 2) {
-      this.data.dynamicResolution = false;
-      this.save();
+    if (stored && v < 2) this.data.dynamicResolution = false;
+    // v3: the crosshair centre dot became on by default; switch it on once for existing players.
+    if (stored && v < 3) this.data.crosshair.dot = true;
+    // v4: first person became the default camera and the default FOV 100 -> 90 (bigger targets);
+    // switch existing players over once (V still toggles the camera, FOV stays adjustable).
+    if (stored && v < 4) {
+      this.data.thirdPerson = false;
+      if (this.data.fov === 100) this.data.fov = 90;
     }
+    // v6: the default mouse sensitivity became 4.5; existing players are moved to it once (still adjustable).
+    if (stored && v < 6) this.data.sensitivity = 4.5;
+    // v7: the default field of view became 85; existing players are moved to it once (still adjustable).
+    if (stored && v < 7) this.data.fov = 85;
+    // v8: third person is the default camera again; existing players are moved to it once (V still switches).
+    if (stored && v < 8) this.data.thirdPerson = true;
+    if (stored && v < 8) this.save();
     if (!isValidLoadout(this.data.loadout)) this.data.loadout = { ...DEFAULT_LOADOUT };
+    if (this.data.lobbyGun && !(this.data.lobbyGun in WEAPONS)) this.data.lobbyGun = "";
   }
 
   update(mut: (d: SettingsData) => void) {

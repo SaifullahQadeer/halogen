@@ -3,14 +3,20 @@ import type { MapDef, PlayerSnapshot, WeaponId } from "@halogen/shared";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import { FX_LAYER, type GameRenderer } from "../render/GameRenderer";
 
+/** Lobby framing and look (full-detail operator model, the whole body in view). */
+const CAM_DIST = 3.25;
+const CAM_FOV = 44;
+/** Soft key + fill on the operator (RiggedAvatar `uStudio`); rim stays off. */
+const STUDIO_LIGHT = 0.6;
+/** Stand in the shouldered aimed idle instead of the relaxed idle. */
+const HOLD_AIM = false;
+
 /**
  * Lobby backdrop: the player's operator standing in the centre of the screen
  * on the current map, idling, framed by a slowly breathing camera.
  */
 export class MenuStage {
   private operator: Combatant | null = null;
-  /** Two squadmates flanking the player a step behind (light LOD models, idle). */
-  private squad: { av: Combatant; pos: THREE.Vector3; yaw: number; snap: PlayerSnapshot }[] = [];
   private readonly pos = new THREE.Vector3();
   private readonly toCam = new THREE.Vector3();
   private yaw = 0;
@@ -102,7 +108,6 @@ export class MenuStage {
 
   hide(on: boolean) {
     if (this.operator) this.operator.root.visible = !on;
-    for (const m of this.squad) m.av.root.visible = !on;
     if (this.ring) this.ring.visible = !on;
     if (this.emblem) this.emblem.visible = !on;
   }
@@ -158,7 +163,6 @@ export class MenuStage {
     this.pos.set(best.x, best.y, best.z);
     this.toCam.copy(bestDir);
     this.yaw = Math.atan2(-this.toCam.x, -this.toCam.z);
-    this.clearSquad();
     this.ensure();
   }
 
@@ -168,7 +172,6 @@ export class MenuStage {
       this.color = color;
       this.operator?.dispose();
       this.operator = null;
-      this.clearSquad();
     }
     this.ensure();
   }
@@ -187,34 +190,11 @@ export class MenuStage {
       this.operator = createCombatant("menu-operator", this.color, true);
       this.gfx.scene.add(this.operator.root);
     }
-    // Single hero operator: the squad lives in the lobby panel.
-    // No rim on the lobby model: it read as orange edges.
-    (this.operator as { setHighlight?: (c: number, s: number) => void }).setHighlight?.(0, 0);
-  }
-
-  private clearSquad() {
-    for (const m of this.squad) m.av.dispose();
-    this.squad = [];
-  }
-
-  /** Squadmates 1.3 m to each side, 1 m behind, turned slightly in; skipped where a wall is. */
-  private buildSquad() {
-    const field = this.gfx.ambient;
-    const right = new THREE.Vector3(-this.toCam.z, 0, this.toCam.x);
-    const weapons: WeaponId[] = ["lance", "ravager"];
-    [-1, 1].forEach((side, i) => {
-      const pos = this.pos.clone().addScaledVector(right, side * 1.3).addScaledVector(this.toCam, -1.0);
-      if (field && field.heightAt(pos.x, pos.z) > this.pos.y + 0.35) return;
-      if (field) pos.y = Math.max(this.pos.y, field.heightAt(pos.x, pos.z));
-      const av = createCombatant(`menu-squad${i}`, this.color);
-      this.gfx.scene.add(av.root);
-      const snap = blankSnapshot();
-      snap.id = `menu-squad${i}`;
-      snap.weapon = weapons[i];
-      snap.color = this.color;
-      snap.pos = { x: pos.x, y: pos.y, z: pos.z };
-      this.squad.push({ av, pos, yaw: this.yaw - side * 0.22, snap });
-    });
+    // No rim on the lobby model: it read as orange edges. A soft studio key + fill instead (rigged operators only).
+    const op = this.operator as { setHighlight?: (c: number, s: number) => void; setStudioLight?: (s: number) => void; holdAim?: boolean };
+    op.setHighlight?.(0, 0);
+    op.setStudioLight?.(STUDIO_LIGHT);
+    if (op.holdAim !== undefined) op.holdAim = HOLD_AIM;
   }
 
   update(dt: number) {
@@ -231,7 +211,6 @@ export class MenuStage {
     // Breathing: the chest rises and settles (a rigged model with no clips still looks alive).
     const breathe = Math.sin(this.time * 1.7) * 0.025 - 0.04;
     this.operator.update(s, this.pos, this.yaw + this.turn, breathe, dt);
-    for (const m of this.squad) m.av.update(m.snap, m.pos, m.yaw, -0.06, dt);
     if (this.ring) this.ring.material.opacity = 0.45 + Math.sin(this.time * 2.1) * 0.08;
     // Camera: a low hero angle in front of the operator, drifting a few degrees.
     const cam = this.gfx.camera;
@@ -240,11 +219,11 @@ export class MenuStage {
       sn = Math.sin(sway);
     const dx = this.toCam.x * c - this.toCam.z * sn;
     const dz = this.toCam.x * sn + this.toCam.z * c;
-    cam.position.set(this.pos.x + dx * 3.5, this.pos.y + 1.0 + Math.sin(this.time * 0.4) * 0.02, this.pos.z + dz * 3.5);
-    // Aim below the waist: the operator sits in the upper frame, clear of the Play button.
-    cam.lookAt(this.pos.x, this.pos.y + 0.92, this.pos.z);
-    if (cam.fov !== 46) {
-      cam.fov = 46;
+    cam.position.set(this.pos.x + dx * CAM_DIST, this.pos.y + 1.05 + Math.sin(this.time * 0.4) * 0.02, this.pos.z + dz * CAM_DIST);
+    // Aim at the belt line: the whole operator fills the open centre of the lobby, boots to helmet.
+    cam.lookAt(this.pos.x, this.pos.y + 0.93, this.pos.z);
+    if (cam.fov !== CAM_FOV) {
+      cam.fov = CAM_FOV;
       cam.updateProjectionMatrix();
     }
   }
@@ -252,7 +231,6 @@ export class MenuStage {
   dispose() {
     this.operator?.dispose();
     this.operator = null;
-    this.clearSquad();
     if (this.emblem) {
       this.emblem.removeFromParent();
       this.emblem.geometry.dispose();

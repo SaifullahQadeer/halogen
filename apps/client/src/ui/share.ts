@@ -31,12 +31,6 @@ export const inviteLinks = (info: ServerInfo | null): { pub: string | null; lan:
   return { pub, lan };
 };
 
-/** The best single link to share (public first). */
-export const inviteUrl = (info: ServerInfo | null): string | null => {
-  const l = inviteLinks(info);
-  return l.pub ?? l.lan;
-};
-
 /**
  * Copy text. navigator.clipboard only exists in secure contexts (https or
  * localhost); on a plain-http page fall back to a hidden

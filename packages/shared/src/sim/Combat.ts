@@ -1,4 +1,4 @@
-import { HITBOX, MOVE, PLAYER } from "../constants";
+import { HITBOX, MOVE, TICK_DT } from "../constants";
 import { clamp, hash01, rayVerticalCapsule, raySphere, type Vec3 } from "../math";
 import type { WeaponDef } from "../weapons";
 import type { PhysicsWorld } from "./PhysicsWorld";
@@ -18,11 +18,12 @@ export interface HitboxPose {
 
 /**
  * Running pose (measured on the rigged operator's run/sprint clips): the head centre sits
- * ~13 cm lower and ~7 cm further along the movement direction than when standing still.
+ * ~7.5 cm lower and ~12 cm further along the movement direction than when standing still
+ * (head centre standing 1.60 m = the visible head; forward lean is 21 cm running forward, 5-7 cm strafing/back).
  * Full effect from 4 m/s; none while crouched (the crouch heights already cover it).
  */
-export const RUN_HEAD_DROP = 0.13;
-export const RUN_HEAD_FORWARD = 0.07;
+export const RUN_HEAD_DROP = 0.04;
+export const RUN_HEAD_FORWARD = 0.12;
 const RUN_FULL_SPEED = 4;
 
 /** Ring buffer of hitbox poses per tick, used for lag compensation. */
@@ -125,6 +126,13 @@ export const traceShot = (
   return { t: bestT, point, normal, victim, headshot: head, hit: victim !== null || mapHit !== null };
 };
 
+/**
+ * Airborne time before `spread.air` applies. `grounded` flickers for a tick or two on steps,
+ * ramps and lips; `airTime` (already replicated in the self state) rides those out, so a player
+ * is only "in the air" for accuracy after ~4.5 ticks off the ground (a jump sets it past this at once).
+ */
+export const AIR_SPREAD_DELAY = TICK_DT * 4.5;
+
 /** Total cone half-angle for the player's current weapon state. */
 export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
   // The first round after a pause uses a tighter base cone (tap-firing is accurate).
@@ -132,7 +140,7 @@ export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
   const speed = Math.hypot(p.vel.x, p.vel.z);
   const moveFrac = clamp(speed / MOVE.walkSpeed, 0, 1.4);
   s += w.spread.move * moveFrac * (1 - 0.6 * p.ads);
-  if (!p.grounded) s += w.spread.air;
+  if (!p.grounded && p.airTime > AIR_SPREAD_DELAY) s += w.spread.air;
   if (p.grounded && p.crouch > 0.5 && !p.sliding) s *= 0.8;
   s += p.bloom * (1 - 0.5 * p.ads);
   return Math.min(s, w.spread.max + w.spread.air);
@@ -197,4 +205,3 @@ export const pelletDirection = (
   return out;
 };
 
-export const playerCenter = (p: SimPlayer): Vec3 => ({ x: p.pos.x, y: p.pos.y + PLAYER.standHeight * 0.5, z: p.pos.z });

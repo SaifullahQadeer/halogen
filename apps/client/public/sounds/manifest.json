@@ -1,5 +1,43 @@
 {
  "shots": {
+  "vanta": {
+   "local": [
+    {
+     "f": "shots/vanta-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-local-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-local-3",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-local-4",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/vanta-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-remote-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-remote-3",
+     "hit": 0
+    },
+    {
+     "f": "shots/vanta-remote-4",
+     "hit": 0
+    }
+   ]
+  },
   "breaker": {
    "local": [
     {
@@ -57,6 +95,10 @@
     {
      "f": "shots/lance-local-3",
      "hit": 0
+    },
+    {
+     "f": "shots/lance-local-4",
+     "hit": 0
     }
    ],
    "remote": [
@@ -66,6 +108,10 @@
     },
     {
      "f": "shots/lance-remote-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/lance-remote-3",
      "hit": 0
     }
    ]
@@ -95,18 +141,86 @@
      "hit": 0
     }
    ]
+  },
+  "hornet": {
+   "local": [
+    {
+     "f": "shots/hornet-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-local-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-local-3",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-local-4",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/hornet-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-remote-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-remote-3",
+     "hit": 0
+    },
+    {
+     "f": "shots/hornet-remote-4",
+     "hit": 0
+    }
+   ]
+  },
+  "mp40": {
+   "local": [
+    {
+     "f": "shots/mp40-local-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/mp40-local-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/mp40-local-3",
+     "hit": 0
+    }
+   ],
+   "remote": [
+    {
+     "f": "shots/mp40-remote-1",
+     "hit": 0
+    },
+    {
+     "f": "shots/mp40-remote-2",
+     "hit": 0
+    },
+    {
+     "f": "shots/mp40-remote-3",
+     "hit": 0
+    }
+   ]
   }
  },
  "foley": {
-  "breaker.pumpBack": [
+  "pumpBack": [
    {
-    "f": "foley/breaker-pumpBack-1",
+    "f": "foley/pumpBack-1",
     "hit": 0.032
    }
   ],
-  "breaker.pumpFwd": [
+  "pumpFwd": [
    {
-    "f": "foley/breaker-pumpFwd-1",
+    "f": "foley/pumpFwd-1",
     "hit": 0.1232
    }
   ],
@@ -122,6 +236,32 @@
    {
     "f": "foley/shellIn-3",
     "hit": 0.1047
+   }
+  ],
+  "breakOpen": [
+   {
+    "f": "foley/breakOpen-1",
+    "hit": 0.0983
+   }
+  ],
+  "breakShut": [
+   {
+    "f": "foley/breakShut-1",
+    "hit": 0.0743
+   }
+  ],
+  "breaker.shellIn": [
+   {
+    "f": "foley/breaker-shellIn-1",
+    "hit": 0.002
+   },
+   {
+    "f": "foley/breaker-shellIn-2",
+    "hit": 0.007
+   },
+   {
+    "f": "foley/breaker-shellIn-3",
+    "hit": 0.0343
    }
   ],
   "magRelease": [

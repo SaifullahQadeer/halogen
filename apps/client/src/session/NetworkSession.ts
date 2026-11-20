@@ -463,7 +463,8 @@ export class NetworkSession implements Session {
       let hitId: string | null = null;
       let head = false;
       for (const [id, r] of remotes) {
-        const h = hitTestPose({ x: r.x, y: r.y, z: r.z, crouch: r.crouch, alive: true }, e.origin, dir, best);
+        // With the target's velocity: the server's run head drop / lean applies to moving targets.
+        const h = hitTestPose({ x: r.x, y: r.y, z: r.z, crouch: r.crouch, alive: true, vx: r.vx, vz: r.vz }, e.origin, dir, best);
         if (h && h.t < best) {
           best = h.t;
           hitId = id;
@@ -661,10 +662,6 @@ export class NetworkSession implements Session {
 
   netStats(): NetStats {
     return this.statsOut;
-  }
-
-  setLoadout(l: Loadout) {
-    this.room.send(Msg.Loadout, l);
   }
 
   /** Lobby: switch to team 0 (red) or 1 (blue). The server ignores it outside a team-mode lobby. */

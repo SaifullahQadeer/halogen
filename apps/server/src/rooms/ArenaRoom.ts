@@ -26,7 +26,6 @@ import {
   type InputCommand,
   type JoinOptions,
   type LobbySettings,
-  type Loadout,
   type MatchMode,
   type MatchSettings,
   type RoomMember,
@@ -39,7 +38,6 @@ interface Seat {
   client: Client;
   queue: InputCommand[];
   lastSeq: number;
-  starved: number;
   /** After running dry, wait for a small cushion before consuming again (jitter buffer). */
   buffering: boolean;
   last: InputCommand;
@@ -51,7 +49,7 @@ interface Seat {
 
 const MAX_QUEUE = 10;
 /** Commands kept queued before consumption resumes after running dry. */
-const JITTER_CUSHION = 2;
+const JITTER_CUSHION = 1;
 const MAX_CMDS_PER_SEC = 100;
 const NAME_RE = /[^\p{L}\p{N} _\-.]/gu;
 /** Lobby metadata updates are batched over this window (joins/leaves arrive in bursts). */
@@ -125,10 +123,6 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.publishMeta();
 
     this.onMessage(Msg.Input, (client: Client, batch: unknown) => this.receiveInputs(client, batch));
-    this.onMessage(Msg.Loadout, (client: Client, l: unknown) => {
-      const lo = l as Loadout;
-      if (lo && typeof lo === "object" && isValidLoadout(lo)) this.world.requestLoadout(client.sessionId, lo);
-    });
     this.onMessage(Msg.Team, (client: Client, msg: unknown) => this.switchTeam(client, msg));
     this.onMessage(Msg.AssignTeam, (client: Client, msg: unknown) => this.assignTeam(client, msg));
     this.onMessage(Msg.Ready, (client: Client, msg: unknown) => {
@@ -174,7 +168,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const loadout = options.loadout && isValidLoadout(options.loadout) ? options.loadout : DEFAULT_LOADOUT;
     this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor(), pending });
     const last = emptyInput(0);
-    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, starved: 0, buffering: true, last, recvThisSecond: 0, ping: 0, ready: false });
+    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, buffering: true, last, recvThisSecond: 0, ping: 0, ready: false });
     if (!this.hostId) this.hostId = client.sessionId;
     this.queueEvent({ type: "joined", player: client.sessionId, name });
     this.balanceBots();
@@ -445,16 +439,12 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     for (const [id, seat] of this.seats) {
       // Each client command simulates exactly one tick (no re-running stale input),
       // so the server stays in lock-step with the client's prediction.
+      // A starved tick (nothing queued, or still refilling the cushion) holds the player exactly
+      // as the last real command left them: no neutral or repeated input is injected, because
+      // that would desync the client's prediction. Late commands are caught up in order below.
       if (seat.queue.length === 0) seat.buffering = true;
-      if (seat.buffering && seat.queue.length < JITTER_CUSHION) {
-        if (++seat.starved > NET.starveTicks) {
-          // Client stalled (tab hidden / connection hiccup): stop moving & firing.
-          inputs.set(id, emptyInput(seat.last.seq, seat.last.yaw, seat.last.pitch, seat.last.slot));
-        }
-        continue;
-      }
+      if (seat.buffering && seat.queue.length < JITTER_CUSHION) continue;
       seat.buffering = false;
-      seat.starved = 0;
       // Catch up gently when the client got ahead (clock drift, burst delivery).
       const take = seat.queue.length > 4 ? 2 : 1;
       const cmds = seat.queue.splice(0, take);

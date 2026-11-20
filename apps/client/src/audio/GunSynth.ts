@@ -206,13 +206,15 @@ interface Recipe {
 
 export type TailKind = "rifle" | "shotgun" | "sniper" | "pistol";
 
-/** Vanta 5.56 carbine · Breaker 12 ga pump · Ravager 12 ga gas · Lance .308 bolt · Sting 9 mm. */
+/** Vanta 5.56 rifle · Breaker 12 ga double-barrel · Ravager 12 ga semi-auto · Lance .308 bolt · Sting 9 mm pistol · Hornet and MP40 9 mm SMGs. */
 const RECIPES: Record<WeaponId, Recipe> = {
   vanta: { len: 0.55, crackHz: 2600, crack: 2.6, thumpHz: 160, thumpEnd: 45, thump: 0.62, bodyHp: 300, bodyLp: 2500, bodyDecay: 0.03, body: 1.5, barkHz: 760, bark: 0.9, air: 0.34, sub: 0, drive: 1.5, action: "carrier", tail: "rifle" },
   breaker: { len: 0.85, crackHz: 1900, crack: 2.0, thumpHz: 110, thumpEnd: 32, thump: 1.0, bodyHp: 110, bodyLp: 1700, bodyDecay: 0.07, body: 2.1, barkHz: 420, bark: 1.25, air: 0.24, sub: 0.7, drive: 2.3, action: "none", tail: "shotgun" },
   ravager: { len: 0.75, crackHz: 2100, crack: 2.1, thumpHz: 122, thumpEnd: 36, thump: 0.92, bodyHp: 140, bodyLp: 1900, bodyDecay: 0.055, body: 1.9, barkHz: 480, bark: 1.1, air: 0.26, sub: 0.5, drive: 2.1, action: "heavy", tail: "shotgun" },
   lance: { len: 0.7, crackHz: 3200, crack: 3.3, thumpHz: 140, thumpEnd: 38, thump: 0.9, bodyHp: 200, bodyLp: 3000, bodyDecay: 0.05, body: 1.8, barkHz: 650, bark: 1.0, air: 0.45, sub: 0.35, drive: 1.8, action: "none", tail: "sniper" },
   sting: { len: 0.4, crackHz: 3400, crack: 2.2, thumpHz: 210, thumpEnd: 70, thump: 0.45, bodyHp: 450, bodyLp: 3200, bodyDecay: 0.02, body: 1.2, barkHz: 1100, bark: 0.7, air: 0.3, sub: 0, drive: 1.4, action: "slide", tail: "pistol" },
+  mp40: { len: 0.5, crackHz: 2800, crack: 2.2, thumpHz: 170, thumpEnd: 50, thump: 0.55, bodyHp: 320, bodyLp: 2700, bodyDecay: 0.028, body: 1.4, barkHz: 880, bark: 0.8, air: 0.3, sub: 0, drive: 1.5, action: "carrier", tail: "pistol" },
+  hornet: { len: 0.45, crackHz: 3000, crack: 2.3, thumpHz: 180, thumpEnd: 55, thump: 0.5, bodyHp: 350, bodyLp: 2900, bodyDecay: 0.025, body: 1.3, barkHz: 950, bark: 0.75, air: 0.3, sub: 0, drive: 1.5, action: "carrier", tail: "pistol" },
 };
 
 export const tailOf = (w: WeaponId): TailKind => RECIPES[w].tail;
@@ -295,11 +297,6 @@ const indoorChannel = (kind: TailKind, sr: number, r: Rng, alt: boolean) => {
   return o;
 };
 
-export const renderTail = (kind: TailKind, indoor: boolean, sr: number, seed: number, v: number) => {
-  const ch = indoor ? indoorChannel : outdoorChannel;
-  return peakTo([ch(kind, sr, rng(seed), v === 1), ch(kind, sr, rng(seed + 131), v !== 1)], indoor ? 0.62 * TAIL[kind].gain : 0.5 * TAIL[kind].gain);
-};
-
 /** The two channels of a tail rendered as separate steps (so a caller can yield between them). */
 export const tailSteps = (kind: TailKind, indoor: boolean, sr: number, seed: number, v: number) => {
   const ch = indoor ? indoorChannel : outdoorChannel;
@@ -313,7 +310,7 @@ export const tailSteps = (kind: TailKind, indoor: boolean, sr: number, seed: num
 
 // ── Reload foley ─────────────────────────────────────────────────────
 
-export type FoleyId = "magRelease" | "magOut" | "magIn" | "boltRelease" | "pumpBack" | "pumpFwd" | "shellIn" | "boltUp" | "boltBack" | "boltFwd" | "boltDown" | "slideRelease" | "chargeBack" | "chargeFwd" | "handle";
+export type FoleyId = "magRelease" | "magOut" | "magIn" | "boltRelease" | "pumpBack" | "pumpFwd" | "shellIn" | "boltUp" | "boltBack" | "boltFwd" | "boltDown" | "slideRelease" | "chargeBack" | "chargeFwd" | "handle" | "breakOpen" | "breakShut";
 
 const FOLEY: Record<FoleyId, (sr: number, r: Rng) => Float32Array> = {
   magRelease: (sr, r) => {
@@ -422,6 +419,25 @@ const FOLEY: Record<FoleyId, (sr: number, r: Rng) => Float32Array> = {
     mix(o, modes(sr, 0.3, [[640, 0.07, 1], [1290, 0.045, 0.3]], r), 0.002, 0.12, sr);
     return softclip(o, 1.4);
   },
+  /** Double-barrel: the top lever pushed over and the barrels dropping on the hinge. */
+  breakOpen: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.3));
+    mix(o, burst(sr, r, 0.01, 0.002, { hp: 1800 }), 0.02, 0.5, sr);
+    mix(o, modes(sr, 0.1, [[1500, 0.02, 1], [2400, 0.014, 0.6], [3600, 0.008, 0.4]], r), 0.02, 0.45, sr);
+    mix(o, burst(sr, r, 0.02, 0.005, { hp: 900 }), 0.09, 0.9, sr);
+    mix(o, thump(sr, 0.08, 200, 100, 0.02), 0.09, 0.8, sr);
+    mix(o, modes(sr, 0.15, [[1180, 0.03, 1], [2230, 0.022, 0.7], [3570, 0.014, 0.5]], r), 0.09, 0.4, sr);
+    return softclip(o, 1.2);
+  },
+  /** Barrels swung up and locked against the standing breech. */
+  breakShut: (sr, r) => {
+    const o = new Float32Array(len(sr, 0.3));
+    mix(o, modes(sr, 0.05, [[2200, 0.006, 1], [3500, 0.005, 0.6]], r), 0, 0.3, sr);
+    mix(o, burst(sr, r, 0.02, 0.004, { hp: 1100 }), 0.06, 1, sr);
+    mix(o, thump(sr, 0.07, 215, 95, 0.018), 0.06, 0.85, sr);
+    mix(o, modes(sr, 0.2, [[1180, 0.034, 1], [2230, 0.026, 0.8], [3570, 0.016, 0.6], [5210, 0.01, 0.4]], r), 0.06, 0.4, sr);
+    return softclip(o, 1.4);
+  },
   /** Hand to the pouch: cloth and webbing rustle. */
   handle: (sr, r) => {
     const o = new Float32Array(len(sr, 0.3));
@@ -453,6 +469,8 @@ export const FOLEY_HIT: Record<FoleyId, number> = {
   chargeBack: 0.055,
   chargeFwd: 0,
   handle: 0,
+  breakOpen: 0.09,
+  breakShut: 0.06,
 };
 export const renderFoley = (id: FoleyId, sr: number, seed: number) => peakTo([FOLEY[id](sr, rng(seed))], 0.8);
 

@@ -80,6 +80,12 @@ export class GameWorld {
   /** Team kill totals [red, blue] (team modes). */
   teamKills: [number, number] = [0, 0];
   private events: GameEvent[] = [];
+  /**
+   * Damage from shots fired this tick, applied only once every shooter has fired (see `step`):
+   * simultaneous trades are decided by the shots, not by who is first in the player map.
+   * Null outside `step` (client prediction applies nothing to other players anyway).
+   */
+  private deferred: { attacker: SimPlayer; victim: SimPlayer; amount: number; head: boolean }[] | null = null;
   private readonly rng: Rng;
   private seedCounter = 1;
   private readonly eyeTmp = vec3();
@@ -192,13 +198,6 @@ export class GameWorld {
     this.players.delete(id);
   }
 
-  /** Loadout changes apply on next spawn (immediately if dead). */
-  requestLoadout(id: string, loadout: Loadout) {
-    const p = this.players.get(id);
-    if (!p || !isValidLoadout(loadout)) return;
-    p.pendingLoadout = { ...loadout };
-  }
-
   // ── Tick ────────────────────────────────────────────────────────────
   /**
    * Advance one fixed tick. Every command simulates exactly one tick of its
@@ -215,6 +214,9 @@ export class GameWorld {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft <= 0) this.endMatch(this.leader());
     }
+
+    // Shots fired this tick resolve against the same world state; damage lands at the end.
+    this.deferred = [];
 
     // 1) Movement for everyone (extra catch-up commands also fire weapons in order).
     const active = new Map<SimPlayer, { cmd: InputCommand; pressed: number }>();
@@ -266,6 +268,11 @@ export class GameWorld {
       }
       this.updateVitals(p, dt);
     }
+
+    // 4) Apply the damage of every shot fired this tick (both sides of a trade can die).
+    const hits = this.deferred;
+    this.deferred = null;
+    for (const h of hits) this.applyDamage(h.attacker, h.victim, h.amount, h.head);
     const out = this.events;
     this.events = [];
     return out;
@@ -576,7 +583,8 @@ export class GameWorld {
       let anyHead = false;
       for (const [victim, d] of damage) {
         anyHead ||= d.head;
-        this.applyDamage(p, victim, d.amount, d.head);
+        if (this.deferred) this.deferred.push({ attacker: p, victim, amount: d.amount, head: d.head });
+        else this.applyDamage(p, victim, d.amount, d.head);
       }
       if (anyHead) p.headshots++;
     }
@@ -675,12 +683,7 @@ export class GameWorld {
 
   /** `home`: team modes pick only spawns on the team's own side (lobby, match start). */
   private spawn(p: SimPlayer, home = false) {
-    if (p.pendingLoadout) {
-      p.applyLoadout(p.pendingLoadout);
-      p.pendingLoadout = null;
-    } else {
-      for (const w of p.weapons) w.ammo = WEAPONS[w.id].magSize;
-    }
+    for (const w of p.weapons) w.ammo = WEAPONS[w.id].magSize;
     const s = this.pickSpawn(p, home || this.phase === "waiting");
     p.pos = { ...s.pos };
     p.vel = vec3();
@@ -799,7 +802,7 @@ export class GameWorld {
       protectedFor: p.protectedFor,
       slot: p.slot,
       weapon: w.id,
-      loadout: { ...(p.pendingLoadout ?? p.loadout) },
+      loadout: { ...p.loadout },
       ammo: [p.weapons[0].ammo, p.weapons[1].ammo],
       fireMode: w.fireModes[p.weapons[p.slot].mode] ?? w.fireModes[0],
       reload: reloadProgress(p),

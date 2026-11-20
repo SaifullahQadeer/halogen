@@ -9,7 +9,8 @@ import { field, segmented, slider } from "./controls";
 import { clear, escapeName, h, hex } from "./dom";
 import { copyRow, displayUrl, inviteLinks } from "./share";
 import { brandMark, icon } from "./Icons";
-import { loadoutPicker } from "./LoadoutPicker";
+import { selectWeapon } from "./WeaponSelect";
+import { loadoutPage } from "./LoadoutPage";
 import { mapPlan } from "./MapPlan";
 import { SettingsPanel } from "./SettingsPanel";
 
@@ -82,6 +83,8 @@ export class MainMenu {
   private groupUnbind: (() => void)[] = [];
   private groupKey = "";
   private groupVis: "private" | "public" = "private";
+  /** Stops the Loadout page's 3D viewer when the page is left. */
+  private loadoutDispose: (() => void) | null = null;
 
   constructor(
     private readonly settings: Settings,
@@ -719,7 +722,12 @@ export class MainMenu {
         {
           class: "btn play-big",
           attrs: { type: "button", disabled: !!this.busy },
-          onclick: () => (online ? void this.run("quick", () => this.online.quickPlay(this.joinOptions())) : this.cb.onDeploy({ ...this.settings.data.match }, name)),
+          // Offline: the app asks for the weapon over the arena. Online: ask now, the loadout is sent when joining.
+          onclick: async () => {
+            if (!online) return this.cb.onDeploy({ ...this.settings.data.match }, name);
+            if (!(await selectWeapon(this.el, this.settings))) return;
+            void this.run("quick", () => this.online.quickPlay(this.joinOptions()));
+          },
         },
         icon("play", "ic play"),
         h("span", null, this.busy === "quick" ? "Searching…" : online ? "Quick play" : "Play"),
@@ -749,10 +757,13 @@ export class MainMenu {
       s = "play";
       this.goOnline();
     }
+    this.loadoutDispose?.();
+    this.loadoutDispose = null;
     this.section = s;
     for (const [id, b] of this.navButtons) b.classList.toggle("active", id === s);
     // Settings and Loadout take the whole screen.
     this.el?.classList.toggle("wide", s === "settings" || s === "loadout");
+    this.el?.classList.toggle("loadout", s === "loadout");
     this.el?.classList.toggle("no-side", s !== "play");
     clear(this.panel);
     this.panel.style.animation = "none";
@@ -762,7 +773,11 @@ export class MainMenu {
       this.renderLeft();
       this.renderSide();
       this.renderStatus();
-    } else if (s === "loadout") this.panel.append(this.loadoutPanel());
+    } else if (s === "loadout") {
+      const page = loadoutPage(this.settings);
+      this.loadoutDispose = page.dispose;
+      this.panel.append(page.el);
+    }
     else this.panel.append(new SettingsPanel(this.settings, this.input).el);
   }
 
@@ -900,22 +915,6 @@ export class MainMenu {
     return card;
   }
 
-  private loadoutPanel() {
-    return h(
-      "div",
-      { class: "panel" },
-      h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Loadout"), h("p", null, "Your primary for the next deployment. Swap it any time you respawn."))),
-      h(
-        "div",
-        { class: "panel-body" },
-        loadoutPicker(this.settings.data.loadout, (l) => this.settings.update((d) => (d.loadout = l)), {
-          get: (id) => this.settings.data.gunFinish[id] ?? "factory",
-          set: (id, f) => this.settings.update((d) => (d.gunFinish = { ...d.gunFinish, [id]: f })),
-        }),
-      ),
-    );
-  }
-
   get current() {
     return this.section;
   }
@@ -926,6 +925,7 @@ export class MainMenu {
     this.unsubOnline();
     this.unsubInvite();
     clearInterval(this.pingTimer);
+    this.loadoutDispose?.();
     this.el.remove();
   }
 }

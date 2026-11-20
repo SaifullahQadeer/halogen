@@ -1,8 +1,7 @@
-import { TEAM_NAMES, teamIndex, WEAPONS, type Loadout, type PlayerSnapshot, type WeaponId, type WorldSnapshot } from "@halogen/shared";
+import { TEAM_NAMES, teamIndex, WEAPONS, type PlayerSnapshot, type WeaponId, type WorldSnapshot } from "@halogen/shared";
 import type { Input } from "../core/Input";
 import type { Settings } from "../core/Settings";
 import { h, hex } from "./dom";
-import { loadoutPicker } from "./LoadoutPicker";
 import { rankPlayers, scoreTables } from "./Scoreboard";
 import { SettingsPanel } from "./SettingsPanel";
 
@@ -29,12 +28,11 @@ export const confirmDialog = (title: string, body: string, confirmLabel: string,
 export interface PauseCallbacks {
   onResume: () => void;
   onLeave: () => void;
-  onLoadout: (l: Loadout) => void;
   /** Label of the resume button ("Back to lobby" when opened from the match lobby). */
   resumeLabel?: string;
 }
 
-/** Pause menu with nested loadout / settings views. */
+/** Pause menu with a nested settings view. */
 export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb: PauseCallbacks) => {
   const root = h("div", { class: "overlay" });
   const showMain = () => {
@@ -50,41 +48,8 @@ export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb:
             "div",
             { class: "pause-actions" },
             h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onResume() }, cb.resumeLabel ?? "Resume"),
-            h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showLoadout() }, "Loadout"),
             h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showSettings() }, "Settings"),
             h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => confirmLeave() }, "Leave match"),
-          ),
-        ),
-      ),
-    );
-  };
-  const showLoadout = () => {
-    let chosen = { ...settings.data.loadout };
-    root.replaceChildren(
-      h(
-        "div",
-        { class: "dialog wide panel" },
-        h("div", { class: "panel-head" }, h("div", null, h("h2", null, "Loadout"), h("p", null, "Applies on your next respawn."))),
-        h("div", { class: "panel-body" }, loadoutPicker(chosen, (l) => (chosen = l), {
-          get: (id) => settings.data.gunFinish[id] ?? "factory",
-          set: (id, f) => settings.update((d) => (d.gunFinish = { ...d.gunFinish, [id]: f })),
-        })),
-        h(
-          "div",
-          { class: "panel-foot" },
-          h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showMain() }, "Back"),
-          h(
-            "button",
-            {
-              class: "btn primary",
-              attrs: { type: "button" },
-              onclick: () => {
-                settings.update((d) => (d.loadout = chosen));
-                cb.onLoadout(chosen);
-                showMain();
-              },
-            },
-            "Equip",
           ),
         ),
       ),
@@ -122,7 +87,7 @@ export class DeathScreen {
       h("div", { class: "d-top" }, h("div", { class: "d-kicker" }, "You were"), h("div", { class: "d-title" }, "Eliminated")),
       this.by,
       h("div", { class: "d-timer" }, h("span", null, "Redeploying in ", this.timer, " s"), h("div", { class: "d-bar" }, this.bar)),
-      h("div", { class: "d-hint" }, "Esc · change loadout for next life"),
+      h("div", { class: "d-hint" }, "Esc · menu"),
     );
   }
 

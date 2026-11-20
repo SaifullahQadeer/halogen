@@ -17,12 +17,15 @@ const TABS: { id: Tab; label: string; sub: string }[] = [
 /** Third-party models that require attribution (CC-BY 4.0), plus the CC0 sources. Full list: /models/CREDITS.txt. */
 const CREDITS: [string, string][] = [
   ["Vanta — “M4 Carbine” by SINNIK", "Sketchfab · CC BY 4.0"],
-  ["Breaker — “Remington 870 Police Magnum” by 8sianDude", "Sketchfab · CC BY 4.0"],
+  ["Breaker — “Stoeger Condor Outback O/U Shotgun” by 8sianDude", "Sketchfab · CC BY 4.0"],
   ["Ravager — “KOMRAD 12 SAIGA 12” by Danya", "Sketchfab · CC BY 4.0"],
   ["Shipping containers — “Freight shipping container - Rusted” by Sousinho", "Sketchfab · CC BY 4.0"],
   ["Crates — “Wooden Boxes” by MaX3Dd", "Sketchfab · CC BY 4.0"],
-  ["Lance, Sting, rocks, drums, trees, backdrop, textures", "Poly Haven · CC0"],
-  ["Operator — “S.W.A.T. Operator - Remastered” by SpatialNeglect", "Sketchfab · Free Standard"],
+  ["Lance — “FN SPR A3G” by 8sianDude", "Sketchfab · CC BY 4.0"],
+  ["Hornet — “MP5 Submachine Gun” by Rotuma", "Sketchfab · CC BY 4.0"],
+  ["MP40 — “MP40 - Final” by Matt Rafferty", "Sketchfab · CC BY 4.0"],
+  ["Sting, rocks, drums, trees, backdrop, textures", "Poly Haven · CC0"],
+  ["Operator — “S.W.A.T. Operator- 4k Followers Special Remaster” by SpatialNeglect (jeandiz); gloves bobeer, NVGs VassKacsoHunor, helmet Simon Coenen, uniform Bzovius, boots Albin, balaclava Shedmon", "Sketchfab · CC BY 4.0"],
   ["Animations", "Mixamo"],
   ["Gunshots — The Free Firearm Sound Library (Jaszczak, Nelson, Heras, Nanney)", "CC0"],
   ["Reload sounds — zer0_sol, SpringySpringo, LFA, BMacZero (OpenGameArt)", "CC0"],
@@ -32,7 +35,7 @@ const CREDITS: [string, string][] = [
 const card = (title: string, ...kids: (HTMLElement | null)[]) => h("section", { class: "set-card" }, h("h3", null, title), ...kids);
 
 const RESET_KEYS: Record<Tab, (keyof SettingsData)[]> = {
-  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob", "cameraShake", "damageNumbers", "tracers", "showFps", "showNetStats", "minimap", "minimapRotate", "aimAssist"],
+  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob","damageNumbers", "tracers", "showFps", "showNetStats", "minimap", "minimapRotate", "aimAssist"],
   crosshair: ["crosshair"],
   video: ["quality", "qualityAuto", "renderScale", "dynamicResolution", "paintedStyle"],
   audio: ["masterVolume", "sfxVolume", "ambienceVolume"],
@@ -52,7 +55,7 @@ export class SettingsPanel {
   constructor(
     private readonly settings: Settings,
     private readonly input: Input,
-    private readonly onClose?: () => void,
+    onClose?: () => void,
   ) {
     this.tabsEl = h("div", { class: "set-tabs", attrs: { role: "tablist" } });
     this.body = h("div", { class: "panel-body" });
@@ -147,7 +150,6 @@ export class SettingsPanel {
           card(
             "Comfort & HUD",
           row("View bob", toggle(d.viewBob, (v) => this.set((s) => (s.viewBob = v)), "View bob"), "Weapon & camera movement while running"),
-          row("Camera shake", toggle(d.cameraShake, (v) => this.set((s) => (s.cameraShake = v)), "Camera shake")),
           row("Minimap", toggle(d.minimap, (v) => this.set((s) => (s.minimap = v)), "Minimap"), "Radar with teammates; enemies show briefly when they fire"),
           row("Rotate minimap", toggle(d.minimapRotate, (v) => this.set((s) => (s.minimapRotate = v)), "Rotate minimap"), "Off keeps north up"),
           row("Damage numbers", toggle(d.damageNumbers, (v) => this.set((s) => (s.damageNumbers = v)), "Damage numbers"), "Show the damage dealt where each hit lands"),

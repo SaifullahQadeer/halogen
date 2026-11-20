@@ -14,7 +14,19 @@
     <h3>HALOGEN operator converter (dev only)</h3>
     <p>Reads <code>assets-src/mixamo/*.fbx</code>, writes <code>apps/client/public/models/</code>.</p>
     <button id="convert">Convert</button>
+    <button id="convert-glb" title="assets-src/sketchfab/swat_operator_4k_remaster.glb: character only, keeps the clips">Convert GLB character</button>
     <pre id="log"></pre>
     <script type="module" src="/src/tools/operatorConvert.ts"></script>
+    <script type="module">
+      document.getElementById("convert-glb").addEventListener("click", async () => {
+        try {
+          document.getElementById("log").textContent += JSON.stringify(await window.convertCharacterGlb()) + "
+";
+        } catch (e) {
+          document.getElementById("log").textContent += "ERROR: " + e.message + "
+";
+        }
+      });
+    </script>
   </body>
 </html>

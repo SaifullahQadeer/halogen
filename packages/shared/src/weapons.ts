@@ -1,6 +1,7 @@
 import { TICK_DT } from "./constants";
 
-export type WeaponId = "vanta" | "breaker" | "lance" | "sting" | "ravager";
+// Wire index = key order of WEAPONS (append new ids, never reorder).
+export type WeaponId = "vanta" | "breaker" | "lance" | "sting" | "ravager" | "hornet" | "mp40";
 export type WeaponSlot = 0 | 1; // 0 = primary, 1 = secondary
 export type FireMode = "auto" | "burst" | "semi";
 
@@ -106,8 +107,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     falloffEnd: 60,
     minDamageScale: 0.7,
     range: 220,
-    magSize: 40,
-    reloadTime: 2.05,
+    magSize: 50,
+    reloadTime: 2.2,
     drawTime: 0.42,
     adsTime: 0.18,
     adsFovScale: 0.78,
@@ -126,45 +127,44 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   breaker: {
     id: "breaker",
-    name: "Breaker S-12",
-    role: "Pump shotgun",
+    name: "Breaker DB-2",
+    role: "Double-barrel shotgun",
     slot: 0,
     automatic: false,
     fireModes: ["semi"],
-    burst: { count: 1, interval: ticks(45), delay: ticks(45) },
-    fireInterval: ticks(45), // pump cycle, 80 rpm
-    // 9 × 12 = 108 point blank: a one-shot kill only when every pellet lands
-    // (≈ 4 m), two shots out to ~9 m, a poke beyond that.
-    damage: 12,
+    burst: { count: 1, interval: ticks(14), delay: ticks(14) },
+    fireInterval: ticks(14), // one barrel per pull, 260 rpm
+    // 10 x 7 = 70 point blank: a shell takes most of a player's health but never kills alone; both
+    // barrels (0.23 s apart) kill up close, a poke beyond ~10 m. Two shells, then break open and reload both.
+    damage: 7,
     headMultiplier: 1.25,
-    pellets: 9,
-    falloffStart: 3.5,
+    pellets: 10,
+    falloffStart: 2.5,
     falloffEnd: 16,
     minDamageScale: 0.12,
     range: 60,
-    magSize: 8,
-    reloadTime: ticks(21) + 7 * ticks(27) + ticks(18),
-    shellReload: { start: ticks(21), perShell: ticks(27), end: ticks(18), interrupt: ticks(12) },
-    // Centre slug, a tight inner cross and a wider outer square.
-    pelletPattern: [[0, 0], ...ring(4, 0.42), ...ring(4, 0.9, Math.PI / 4)],
+    magSize: 2,
+    reloadTime: 2.6,
+    // Centre slug, a tight inner cross and a wider outer ring of five.
+    pelletPattern: [[0, 0], ...ring(4, 0.42), ...ring(5, 0.9, Math.PI / 5)],
     drawTime: 0.5,
     adsTime: 0.2,
     adsFovScale: 0.88,
     scoped: false,
     moveSpeedScale: 0.98,
     spread: { hip: 4.6 * deg, ads: 3.5 * deg, move: 0.6 * deg, air: 1.2 * deg, perShot: 0, max: 6 * deg, recovery: 20 * deg, firstShot: 1 },
-    recoil: { pitch: 3.0 * deg, yaw: 0.6 * deg, recovery: 6, max: 8 * deg, pattern: [0.4, -0.3, 0.25, -0.35], sustain: 1 },
-    stats: { damage: 0.82, rate: 0.22, range: 0.22, control: 0.5, mobility: 0.8 },
+    recoil: { pitch: 3.4 * deg, yaw: 0.7 * deg, recovery: 6, max: 8 * deg, pattern: [0.4, -0.3, 0.25, -0.35], sustain: 1 },
+    stats: { damage: 0.7, rate: 0.35, range: 0.22, control: 0.45, mobility: 0.8 },
   },
   lance: {
     id: "lance",
-    name: "Lance MR-2",
-    role: "Marksman rifle",
+    name: "Lance SR-3",
+    role: "Sniper rifle",
     slot: 0,
     automatic: false,
     fireModes: ["semi"],
-    burst: { count: 1, interval: ticks(63), delay: ticks(63) },
-    fireInterval: ticks(63),
+    burst: { count: 1, interval: ticks(54), delay: ticks(54) },
+    fireInterval: ticks(54), // faster bolt cycle than the MR-2 (1.05 s -> 0.9 s)
     damage: 100,
     headMultiplier: 2.5,
     pellets: 1,
@@ -172,16 +172,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     falloffEnd: 300,
     minDamageScale: 1,
     range: 300,
-    magSize: 8,
-    reloadTime: 2.7,
-    drawTime: 0.6,
-    adsTime: 0.26,
-    adsFovScale: 0.32,
+    magSize: 10,
+    reloadTime: 2.5,
+    drawTime: 0.55,
+    adsTime: 0.24,
+    adsFovScale: 0.28,
     scoped: true,
-    moveSpeedScale: 0.9,
-    spread: { hip: 2.6 * deg, ads: 0, move: 0.9 * deg, air: 5 * deg, perShot: 0, max: 7 * deg, recovery: 30 * deg, firstShot: 1 },
+    moveSpeedScale: 0.92,
+    spread: { hip: 2.2 * deg, ads: 0, move: 0.9 * deg, air: 5 * deg, perShot: 0, max: 7 * deg, recovery: 30 * deg, firstShot: 1 },
     recoil: { pitch: 2.6 * deg, yaw: 0.3 * deg, recovery: 5, max: 6 * deg, pattern: [0.3, -0.2], sustain: 1 },
-    stats: { damage: 1, rate: 0.12, range: 1, control: 0.55, mobility: 0.45 },
+    stats: { damage: 1, rate: 0.16, range: 1, control: 0.62, mobility: 0.5 },
   },
   sting: {
     id: "sting",
@@ -199,8 +199,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     falloffEnd: 40,
     minDamageScale: 0.6,
     range: 150,
-    magSize: 17,
-    reloadTime: 1.35,
+    magSize: 20,
+    reloadTime: 1.4,
     drawTime: 0.28,
     adsTime: 0.14,
     adsFovScale: 0.85,
@@ -219,16 +219,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     fireModes: ["semi"],
     burst: { count: 1, interval: ticks(15), delay: ticks(15) },
     fireInterval: ticks(15), // semi-auto, box-fed
-    // 8 × 8 = 64 per shot: two shots up close, but each one hits far softer than the Breaker.
-    damage: 10,
+    // 8 x 6 = 48 per shot: three shots up close (0.5 s), each softer than a Breaker shell.
+    damage: 6,
     headMultiplier: 1.25,
     pellets: 8,
     falloffStart: 4,
     falloffEnd: 14,
     minDamageScale: 0.15,
     range: 50,
-    magSize: 12,
-    reloadTime: 2.6,
+    magSize: 16,
+    reloadTime: 2.8,
     pelletPattern: [...ring(3, 0.38, Math.PI / 2), ...ring(5, 0.86, -Math.PI / 2)],
     drawTime: 0.5,
     adsTime: 0.2,
@@ -237,12 +237,84 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     moveSpeedScale: 0.97,
     spread: { hip: 4.0 * deg, ads: 3.0 * deg, move: 0.5 * deg, air: 1.2 * deg, perShot: 0.25 * deg, max: 5.2 * deg, recovery: 16 * deg, firstShot: 1 },
     recoil: { pitch: 2.0 * deg, yaw: 0.45 * deg, recovery: 7, max: 7 * deg, pattern: [0.3, -0.4, 0.35, -0.25], sustain: 0.8 },
-    stats: { damage: 0.72, rate: 0.45, range: 0.18, control: 0.58, mobility: 0.78 },
+    stats: { damage: 0.55, rate: 0.5, range: 0.18, control: 0.58, mobility: 0.78 },
+  },
+  hornet: {
+    id: "hornet",
+    name: "Hornet SM-6",
+    role: "Submachine gun",
+    slot: 1,
+    automatic: true,
+    fireModes: ["auto", "semi"],
+    burst: { count: 3, interval: ticks(3), delay: ticks(10) },
+    fireInterval: ticks(4), // 900 rpm
+    // 20 per round: five body shots (0.27 s) where the AR needs three; softer at range.
+    damage: 20,
+    headMultiplier: 1.5,
+    pellets: 1,
+    falloffStart: 10,
+    falloffEnd: 32,
+    minDamageScale: 0.5,
+    range: 150,
+    magSize: 40,
+    reloadTime: 1.7,
+    drawTime: 0.3,
+    adsTime: 0.14,
+    adsFovScale: 0.86,
+    scoped: false,
+    moveSpeedScale: 1,
+    spread: { hip: 1.1 * deg, ads: 0.2 * deg, move: 0.3 * deg, air: 2.5 * deg, perShot: 0.12 * deg, max: 2.4 * deg, recovery: 16 * deg, firstShot: 0.3 },
+    recoil: {
+      pitch: 0.22 * deg,
+      yaw: 0.2 * deg,
+      recovery: 9,
+      max: 4 * deg,
+      pattern: [0, 0.2, 0.45, 0.6, 0.45, 0.1, -0.35, -0.6, -0.7, -0.45, -0.1, 0.3, 0.55, 0.4, 0, -0.4],
+      sustain: 0.5,
+    },
+    stats: { damage: 0.5, rate: 1, range: 0.4, control: 0.7, mobility: 0.95 },
+  },
+  mp40: {
+    id: "mp40",
+    name: "MP40",
+    role: "Submachine gun",
+    slot: 1,
+    automatic: true,
+    fireModes: ["auto", "semi"],
+    burst: { count: 3, interval: ticks(5), delay: ticks(12) },
+    fireInterval: ticks(7), // ~514 rpm: slower than the Hornet, much harder-hitting
+    // 26 per round: four body shots (0.35 s) against the Hornet's five (0.27 s) and the pistol's four (0.45 s);
+    // the heavier round keeps its damage further out and two head shots plus one body kill.
+    damage: 26,
+    headMultiplier: 1.6,
+    pellets: 1,
+    falloffStart: 14,
+    falloffEnd: 40,
+    minDamageScale: 0.6,
+    range: 170,
+    magSize: 40,
+    reloadTime: 1.9,
+    drawTime: 0.34,
+    adsTime: 0.16,
+    adsFovScale: 0.85,
+    scoped: false,
+    moveSpeedScale: 0.99,
+    spread: { hip: 0.9 * deg, ads: 0.12 * deg, move: 0.25 * deg, air: 2.4 * deg, perShot: 0.14 * deg, max: 2.0 * deg, recovery: 15 * deg, firstShot: 0.3 },
+    recoil: {
+      pitch: 0.3 * deg,
+      yaw: 0.18 * deg,
+      recovery: 8,
+      max: 4.5 * deg,
+      pattern: [0, 0.15, 0.4, 0.55, 0.4, 0.05, -0.3, -0.55, -0.6, -0.35, 0, 0.35, 0.5, 0.3],
+      sustain: 0.5,
+    },
+    stats: { damage: 0.62, rate: 0.62, range: 0.52, control: 0.78, mobility: 0.95 },
   },
 };
 
 export const PRIMARY_WEAPONS: WeaponId[] = ["vanta", "breaker", "ravager", "lance"];
-export const SECONDARY_WEAPONS: WeaponId[] = ["sting"];
+/** Small guns (sidearm slot): the pistol and the two SMGs. */
+export const SECONDARY_WEAPONS: WeaponId[] = ["sting", "hornet", "mp40"];
 
 export interface Loadout {
   primary: WeaponId;

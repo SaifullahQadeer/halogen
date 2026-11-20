@@ -20,6 +20,38 @@ interface Piece {
   material: THREE.Material;
 }
 
+/** Skinned source (a game viewmodel rig): bake the node pose into the vertices so it can be used as a static mesh. */
+const bakeSkin = (sm: THREE.SkinnedMesh, g: THREE.BufferGeometry) => {
+  sm.skeleton.update();
+  const bones = sm.skeleton.boneMatrices!;
+  const si = g.getAttribute("skinIndex");
+  const sw = g.getAttribute("skinWeight");
+  const pos = g.getAttribute("position") as THREE.BufferAttribute;
+  const nor = g.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const bone = new THREE.Matrix4();
+  const acc = new THREE.Matrix4();
+  const full = new THREE.Matrix4();
+  const nm = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    acc.elements.fill(0);
+    for (let k = 0; k < 4; k++) {
+      const w = sw.getComponent(i, k);
+      if (w === 0) continue;
+      bone.fromArray(bones, si.getComponent(i, k) * 16);
+      for (let e = 0; e < 16; e++) acc.elements[e] += bone.elements[e] * w;
+    }
+    full.copy(sm.bindMatrixInverse).multiply(acc).multiply(sm.bindMatrix);
+    v.fromBufferAttribute(pos, i).applyMatrix4(full);
+    pos.setXYZ(i, v.x, v.y, v.z);
+    if (nor) {
+      nm.getNormalMatrix(full);
+      v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+      nor.setXYZ(i, v.x, v.y, v.z);
+    }
+  }
+};
+
 /** Load a source and bake every kept node into weapon space. */
 const place = async (a: GunAsset): Promise<Piece[]> => {
   const gltf = await new GLTFLoader().loadAsync(`/__assets/${a.src}`);
@@ -37,6 +69,7 @@ const place = async (a: GunAsset): Promise<Piece[]> => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const g = m.geometry.clone();
+      if ((m as THREE.SkinnedMesh).isSkinnedMesh) bakeSkin(m as THREE.SkinnedMesh, g);
       for (const k of Object.keys(g.attributes)) if (!["position", "normal", "uv"].includes(k)) g.deleteAttribute(k);
       const world = m.matrixWorld.clone();
       world.premultiply(new THREE.Matrix4().makeTranslation(off[0] - a.pivot[0], off[1] - a.pivot[1], off[2] - a.pivot[2]));
@@ -223,9 +256,11 @@ const post = async (name: string, data: ArrayBuffer) => {
   log(`  ${name}: ${(data.byteLength / 1048576).toFixed(2)} MB`);
 };
 
-const convert = async () => {
+/** `convertGuns(["hornet"])` rewrites only the named weapons; no argument converts every entry. */
+const convert = async (only?: WeaponId[]) => {
   await MeshoptSimplifier.ready;
   for (const [id, a] of Object.entries(GUN_ASSETS) as [WeaponId, GunAsset][]) {
+    if (only && !only.includes(id)) continue;
     log(`${id}: ${a.src}`);
     const pieces = await place(a);
     log(`  source ${pieces.reduce((s, p) => s + tris(p.geo), 0)} triangles`);
@@ -366,4 +401,11 @@ const bounds = async (src: string) => {
 };
 
 document.getElementById("convert")!.addEventListener("click", () => convert().catch((e) => log(String(e?.stack ?? e))));
-Object.assign(window, { convertGuns: convert, gunPreview: preview, gunBounds: bounds });
+/** Dev helper: renders `gunPreview(id)` and saves it as public/maps/pv.jpg (delete it afterwards) so it can be opened as a file. */
+const previewFile = async (id: WeaponId) => {
+  log("");
+  const blob = await (await fetch(await preview(id))).blob();
+  await fetch("/__assets/maps/pv.jpg", { method: "POST", body: blob });
+};
+
+Object.assign(window, { convertGuns: convert, gunPreview: preview, gunBounds: bounds, gunPreviewFile: previewFile });

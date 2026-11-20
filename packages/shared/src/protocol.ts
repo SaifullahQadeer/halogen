@@ -196,8 +196,6 @@ export type GameEvent =
 export const Msg = {
   /** C→S InputBatch */
   Input: "in",
-  /** C→S Loadout for next respawn */
-  Loadout: "lo",
   /** S→C EventBatch[] */
   Event: "ev",
   /** S→C server timestamp, echoed back by the client as Pong */

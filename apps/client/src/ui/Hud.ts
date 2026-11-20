@@ -17,7 +17,7 @@ export interface HudFrame {
   /** Online diagnostics (null offline). */
   net: NetStats | null;
   /** Render scale in use and GPU frame time. */
-  perf?: { scale: number; gpuMs: number };
+  perf?: { scale: number; gpuMs: number; frameAvg?: number; frameP95?: number };
   /** Camera ground position and yaw (directional damage indicators track the attacker). */
   view?: { x: number; z: number; yaw: number };
 }
@@ -226,7 +226,7 @@ export class Hud {
     const parts: string[] = [];
     if (this.settings.showFps) {
       parts.push(`${Math.round(f.fps)} FPS`);
-      if (f.perf) parts.push(`${Math.round(f.perf.scale * 100)}% res`, ...(f.perf.gpuMs ? [`GPU ${f.perf.gpuMs.toFixed(1)} ms`] : []));
+      if (f.perf) parts.push(...(f.perf.frameAvg ? [`${f.perf.frameAvg.toFixed(1)} ms (p95 ${(f.perf.frameP95 ?? 0).toFixed(1)})`] : []), `${Math.round(f.perf.scale * 100)}% res`, ...(f.perf.gpuMs ? [`GPU ${f.perf.gpuMs.toFixed(1)} ms`] : []));
     }
     if (f.net) {
       parts.push(`${f.net.ping} ms`);

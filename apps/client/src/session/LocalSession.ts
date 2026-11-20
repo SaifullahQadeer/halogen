@@ -52,10 +52,6 @@ export class LocalSession implements Session {
     return this.world.snapshot();
   }
 
-  setLoadout(l: Loadout) {
-    this.world.requestLoadout(this.localId, l);
-  }
-
   dispose() {
     this.world.dispose();
   }

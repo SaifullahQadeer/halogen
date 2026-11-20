@@ -1,18 +1,32 @@
 3D models used in HALOGEN
 
-Operator character
-- "S.W.A.T. Operator - Remastered" by SpatialNeglect (Sketchfab), Sketchfab Free Standard licence.
-  Animations: Mixamo (Adobe), used under the Mixamo terms (converted, not redistributed raw).
+Operator character (converted: held weapon removed, buried geometry dropped, textures resized, simplified match LOD)
+- "S.W.A.T. Operator- 4k Followers Special Remaster" by SpatialNeglect (@jeandiz),
+  https://sketchfab.com/3d-models/swat-operator-4k-followers-special-remaster-f6923917c8014578b1c1cb2b4c249268
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  The model is built from other CC-BY assets, as credited by its author: Gloves by bobeer (https://skfb.ly/6TICP),
+  NVGs by VassKacsoHunor (https://skfb.ly/6XssB), Helmet by Simon Coenen (https://skfb.ly/JEny),
+  Soldier Uniform by Bzovius (https://skfb.ly/6VM8q), Boots by Albin (https://blendswap.com/blend/18191),
+  Balaclava by Shedmon (https://skfb.ly/6R8CW). (The KRSV Vector by h1ggs that came with it is not used.)
+- Animations: Mixamo (Adobe), used under the Mixamo terms (converted, not redistributed raw).
 
 Weapons (converted: simplified, re-oriented, textures resized)
 - Vanta: "M4 Carbine" by SINNIK (@sinnik), https://sketchfab.com/3d-models/m4-carbine-b516a8416b1044a7839b4a89dc24ca38
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
-- Breaker: "Remington 870 Police Magnum 12 Gauge Shotgun" by 8sianDude (@haoliu95),
-  https://sketchfab.com/3d-models/remington-870-police-magnum-12-gauge-shotgun-eea11de7e9d24b6683962b8388c319eb
+- Breaker: "Stoeger Condor Outback O/U Shotgun" by 8sianDude (@haoliu95),
+  https://sketchfab.com/3d-models/stoeger-condor-outback-ou-shotgun-6f083a5d1c7d4fdebefb5daa8ac5af15
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
 - Ravager: "KOMRAD 12 SAIGA 12" by Danya (@dsamuta), https://sketchfab.com/3d-models/komrad-12-saiga-12-2bd3f94f5ba34188a7dfb02fe45445c1
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
-- Lance: "bolt_action_rifle_7_62" from Poly Haven (https://polyhaven.com), CC0.
+- Lance: "FN SPR A3G" by 8sianDude (@haoliu95),
+  https://sketchfab.com/3d-models/fn-spr-a3g-9931c4b26dab4a878cdff7989731d25b
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Hornet: "MP5 Submachine Gun" by Rotuma (@Rotuma),
+  https://sketchfab.com/3d-models/mp5-submachine-gun-a73b61932a0e4eecb5db5c63c158aa24
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- MP40: "MP40 - Final" by Matt Rafferty (@Matt-AeroLab),
+  https://sketchfab.com/3d-models/mp40-final-3685dd295e5d4773bdf59929e2dae71c
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
 - Sting: "service_pistol" from Poly Haven (https://polyhaven.com), CC0.
 
 Map props (converted: simplified, re-textured, containers repainted)

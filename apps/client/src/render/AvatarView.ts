@@ -38,7 +38,7 @@ const BONES = [
   "root", "hips", "spine", "chest", "neck", "head",
   "upperArmL", "foreArmL", "handL", "upperArmR", "foreArmR", "handR",
   "thighL", "shinL", "footL", "thighR", "shinR", "footR",
-  "gun", "gun_vanta", "gun_breaker", "gun_lance", "gun_sting", "gun_ravager",
+  "gun", "gun_vanta", "gun_breaker", "gun_lance", "gun_sting", "gun_ravager", "gun_hornet", "gun_mp40",
 ] as const;
 type BoneName = (typeof BONES)[number];
 const BI = Object.fromEntries(BONES.map((b, i) => [b, i])) as Record<BoneName, number>;
@@ -69,6 +69,8 @@ const JOINT: Record<BoneName, V3> = {
   gun_lance: [0.02, 1.36, -0.26],
   gun_sting: [0.02, 1.36, -0.26],
   gun_ravager: [0.02, 1.36, -0.26],
+  gun_hornet: [0.02, 1.36, -0.26],
+  gun_mp40: [0.02, 1.36, -0.26],
 };
 const PARENT: Partial<Record<BoneName, BoneName>> = {
   hips: "root", spine: "hips", chest: "spine", neck: "chest", head: "neck",
@@ -76,7 +78,7 @@ const PARENT: Partial<Record<BoneName, BoneName>> = {
   upperArmR: "chest", foreArmR: "upperArmR", handR: "foreArmR",
   thighL: "hips", shinL: "thighL", footL: "shinL",
   thighR: "hips", shinR: "thighR", footR: "shinR",
-  gun: "chest", gun_vanta: "gun", gun_breaker: "gun", gun_lance: "gun", gun_sting: "gun", gun_ravager: "gun",
+  gun: "chest", gun_vanta: "gun", gun_breaker: "gun", gun_lance: "gun", gun_sting: "gun", gun_ravager: "gun", gun_hornet: "gun", gun_mp40: "gun",
 };
 const UPPER_ARM = 0.3;
 /** Forearm + hand: the IK places the palm, not the wrist, on the grip. */

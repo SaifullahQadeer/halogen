@@ -19,10 +19,10 @@ export const PLAYER = {
 } as const;
 
 export const MOVE = {
-  walkSpeed: 10.2,
-  sprintSpeed: 10.6,
-  crouchSpeed: 4.4,
-  adsSpeed: 5.6,
+  walkSpeed: 7.5,
+  sprintSpeed: 7.8,
+  crouchSpeed: 3.3,
+  adsSpeed: 4.2,
   /**
    * Ground acceleration (~0.1 s to walk speed). With friction it also caps top speed at
    * groundAccel / friction (× wish/walk while sprinting), so it must stay above
@@ -36,10 +36,10 @@ export const MOVE = {
   /** Grace window after leaving ground in which a jump is still allowed. */
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
-  slideSpeed: 15,
-  slideDuration: 0.75,
-  slideCooldown: 0.9,
-  slideFriction: 2.2,
+  slideSpeed: 19,
+  slideDuration: 0.95,
+  slideCooldown: 1,
+  slideFriction: 1.6,
   /** Crouch transition speed (fraction of full crouch per second). */
   crouchRate: 9,
   maxFallSpeed: 40,
@@ -63,8 +63,8 @@ export const QUERY_MAP_ONLY = groups(GROUP_QUERY, GROUP_MAP);
  */
 export const HITBOX = {
   headRadius: 0.19,
-  headOffsetStand: 1.66,
-  headOffsetCrouch: 1.1,
+  headOffsetStand: 1.59,
+  headOffsetCrouch: 1.13,
   bodyRadius: 0.33,
   bodyBottom: 0.22,
   bodyTopStand: 1.36,
@@ -80,18 +80,16 @@ export const MAX_REWIND_TICKS = 24;
 export const MAX_PLAYERS = 12;
 
 export const NET = {
-  /** Server → client schema patch interval (30 Hz). */
-  patchMs: 33,
-  /** Client renders remote players this far behind the newest server tick (~83 ms). */
-  interpTicks: 5,
+  /** Server → client schema patch interval (60 Hz: one patch per tick). */
+  patchMs: 16,
+  /** Client renders remote players this far behind the newest server tick (50 ms). */
+  interpTicks: 3,
   /** Client sends an input packet every tick (with redundancy). */
   sendEveryTicks: 1,
   /** Each packet carries the last N commands so a dropped packet loses nothing. */
   redundancy: 3,
   /** Server flushes buffered gameplay events every N ticks. */
   eventFlushTicks: 2,
-  /** Server falls back to a neutral input after this many starved ticks. */
-  starveTicks: 12,
   /** Intermission between matches (seconds). */
   intermission: 12,
   defaultPort: 2567,

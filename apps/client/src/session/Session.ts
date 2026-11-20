@@ -2,7 +2,6 @@ import type {
   GameEvent,
   InputCommand,
   LobbySettings,
-  Loadout,
   MapDef,
   MatchSettings,
   PhysicsWorld,
@@ -29,7 +28,6 @@ export interface Session {
   /** Advance one fixed tick with the local player's command. */
   tick(cmd: InputCommand): GameEvent[];
   snapshot(): WorldSnapshot;
-  setLoadout(l: Loadout): void;
   /** Live network diagnostics (online sessions). */
   netStats?(): NetStats;
   /** Pre-match lobby (online lobby rooms): switch to team 0 (red) or 1 (blue). */

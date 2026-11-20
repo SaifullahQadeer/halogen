@@ -12,6 +12,7 @@ import {
   emptyInput,
   type InputCommand,
 } from "../src";
+import { asPumpGun } from "./pump";
 
 beforeAll(async () => {
   await initPhysics();
@@ -94,7 +95,7 @@ describe("shotgun prediction", () => {
     return c;
   };
 
-  it("buffered pulls and shell-by-shell reloads predict exactly, through reconciliation", () => {
+  it("buffered pulls and shell-by-shell reloads predict exactly, through reconciliation", () => asPumpGun(() => {
     const sg = { primary: "breaker" as const, secondary: "sting" as const };
     const server = new GameWorld(settings, 5);
     const client = new GameWorld(settings, 99);
@@ -129,7 +130,7 @@ describe("shotgun prediction", () => {
     expect(cp.reloadTimer).toBeCloseTo(sp.reloadTimer, 9);
     expect(cp.fireBuffer).toBeCloseTo(sp.fireBuffer, 9);
     expect(cp.cooldown).toBeCloseTo(sp.cooldown, 9);
-  });
+  }));
 });
 
 describe("lag compensation with fractional view ticks", () => {

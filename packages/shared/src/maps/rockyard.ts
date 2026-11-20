@@ -1,4 +1,4 @@
-import { block, box, decal, drum } from "./builders";
+import { box, decal, drum } from "./builders";
 import { SCAN, type BoxDef, type CylinderDef, type DecalDef, type MapDef, type MaterialId, type ScanDef, type SpawnDef, type TreeDef } from "./types";
 
 /**

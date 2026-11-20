@@ -27,7 +27,7 @@ self.onmessage = (e: MessageEvent<{ sr: number }>) => {
   for (const id of FX_IDS) for (let v = 0; v < FX_TAKES[id]; v++) post({ kind: "fx", id, v, chs: renderFx(id, sr, fxSeed++ * 6151, v) });
   let seed = 1;
   const tails = new Set<TailKind>();
-  for (const w of ["vanta", "sting", "breaker", "ravager", "lance"] as WeaponId[]) {
+  for (const w of ["vanta", "sting", "breaker", "ravager", "lance", "hornet", "mp40"] as WeaponId[]) {
     for (let v = 0; v < 4; v++) {
       post({ kind: "shot", weapon: w, local: true, v, chs: renderShot(w, sr, seed++ * 7919, v, true) });
       post({ kind: "shot", weapon: w, local: false, v, chs: renderShot(w, sr, seed++ * 7919, v, false) });
