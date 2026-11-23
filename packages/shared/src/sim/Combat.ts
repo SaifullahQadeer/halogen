@@ -14,17 +14,53 @@ export interface HitboxPose {
   /** Horizontal velocity: a running operator leans, so the head hitbox drops and moves forward. */
   vx?: number;
   vz?: number;
+  /** Sliding (0..1; 1 = sliding, fractional between rewound ticks): the drawn body sits on the floor. */
+  slide?: number;
 }
 
 /**
- * Running pose (measured on the rigged operator's run/sprint clips): the head centre sits
- * ~7.5 cm lower and ~12 cm further along the movement direction than when standing still
- * (head centre standing 1.60 m = the visible head; forward lean is 21 cm running forward, 5-7 cm strafing/back).
- * Full effect from 4 m/s; none while crouched (the crouch heights already cover it).
+ * Head hitbox against the drawn operator (measured on the rigged operator's match LOD with the upper body
+ * facing the aim: shoulders and head turned to it, torso levelled, head kept over the player's position by
+ * `RiggedAvatar.anchorHead`; see CLAUDE.md "Operator running pose").
+ *  - standing head centre 1.59 m (the visible head), running 4 cm lower (stride + lean), none crouched;
+ *  - the head is over the capsule axis in every direction (forward / sideways / back within ~4 cm), so there is no
+ *    sideways or forward shift with the velocity any more (RUN_HEAD_FORWARD is 0: kept for the old callers);
+ *  - the crouch-walk clips keep the head ~25 cm higher than the crouch idle (1.38 vs 1.13 m): the head rises with the
+ *    walking speed while crouched, and falls back above the crouch-walk speed limit (a slide glides at 19 m/s with the
+ *    head at the crouch height), so a slide needs no extra state.
+ * Full running effect from 4 m/s.
  */
 export const RUN_HEAD_DROP = 0.04;
-export const RUN_HEAD_FORWARD = 0.12;
+export const RUN_HEAD_FORWARD = 0;
+export const CROUCH_WALK_RISE = 0.25;
+/**
+ * Sliding: the operator sits on the floor with one leg out (the slide clip at 85 %, feet planted): visible head centre
+ * ~1.0 m, shoulders ~0.8 m. The head and the body top drop this far below the crouch values while `slide` is set.
+ */
+export const SLIDE_HEAD_DROP = 0.14;
+export const SLIDE_BODY_DROP = 0.12;
 const RUN_FULL_SPEED = 4;
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Centre of the head sphere for a pose (current or rewound); `out` is returned. */
+export const headCenter = (pose: HitboxPose, out: Vec3): Vec3 => {
+  const c = pose.crouch;
+  const vx = pose.vx ?? 0,
+    vz = pose.vz ?? 0;
+  const sp = Math.hypot(vx, vz);
+  const run = Math.min(1, sp / RUN_FULL_SPEED) * (1 - c);
+  // Crouch-walking (3.3 m/s at most) lifts the head; above that speed the crouch is a slide. A slide decays to ~4.1 m/s
+  // by its end, so the fade must be over before that or the hitbox rises above the drawn (sliding) head.
+  const crouchWalk = c * smooth(0.3, 1.5, sp) * (1 - smooth(3.4, 4, sp));
+  out.x = pose.x + (sp > 1e-3 ? (vx / sp) * RUN_HEAD_FORWARD * run : 0);
+  out.y = pose.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c - RUN_HEAD_DROP * run + CROUCH_WALK_RISE * crouchWalk - SLIDE_HEAD_DROP * (pose.slide ?? 0);
+  out.z = pose.z + (sp > 1e-3 ? (vz / sp) * RUN_HEAD_FORWARD * run : 0);
+  return out;
+};
 
 /** Ring buffer of hitbox poses per tick, used for lag compensation. */
 export class LagHistory {
@@ -37,7 +73,7 @@ export class LagHistory {
     f.tick = tick;
     f.poses.clear();
     for (const p of players) {
-      f.poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, crouch: p.crouch, alive: p.alive, vx: p.vel.x, vz: p.vel.z });
+      f.poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, crouch: p.crouch, alive: p.alive, vx: p.vel.x, vz: p.vel.z, slide: p.sliding ? 1 : 0 });
     }
   }
   get(tick: number, id: string): HitboxPose | undefined {
@@ -77,15 +113,9 @@ export const hitTestPose = (
   if (px * px + py * py + pz * pz > 2.0 * 2.0) return null;
 
   const c = pose.crouch;
-  const vx = pose.vx ?? 0,
-    vz = pose.vz ?? 0;
-  const sp = Math.hypot(vx, vz);
-  const run = Math.min(1, sp / RUN_FULL_SPEED) * (1 - c);
-  headC.x = pose.x + (sp > 1e-3 ? (vx / sp) * RUN_HEAD_FORWARD * run : 0);
-  headC.y = pose.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c - RUN_HEAD_DROP * run;
-  headC.z = pose.z + (sp > 1e-3 ? (vz / sp) * RUN_HEAD_FORWARD * run : 0);
+  headCenter(pose, headC);
   const ht = raySphere(o, d, headC, HITBOX.headRadius, maxT);
-  const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c;
+  const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c - SLIDE_BODY_DROP * (pose.slide ?? 0);
   const bt = rayVerticalCapsule(o, d, pose.x, pose.z, pose.y + HITBOX.bodyBottom, pose.y + top, HITBOX.bodyRadius, maxT);
   if (ht < 0 && bt < 0) return null;
   if (ht >= 0 && (bt < 0 || ht <= bt + 0.08)) return { t: ht, head: true };

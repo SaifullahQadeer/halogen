@@ -464,7 +464,7 @@ export class NetworkSession implements Session {
       let head = false;
       for (const [id, r] of remotes) {
         // With the target's velocity: the server's run head drop / lean applies to moving targets.
-        const h = hitTestPose({ x: r.x, y: r.y, z: r.z, crouch: r.crouch, alive: true, vx: r.vx, vz: r.vz }, e.origin, dir, best);
+        const h = hitTestPose({ x: r.x, y: r.y, z: r.z, crouch: r.crouch, alive: true, vx: r.vx, vz: r.vz, slide: r.flags & NET_FLAG.sliding ? 1 : 0 }, e.origin, dir, best);
         if (h && h.t < best) {
           best = h.t;
           hitId = id;

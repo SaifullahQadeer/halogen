@@ -9,8 +9,8 @@ import {
   WEAPONS,
   teamIndex,
   hitTestPose,
-  RUN_HEAD_DROP,
-  RUN_HEAD_FORWARD,
+  headCenter,
+  SLIDE_BODY_DROP,
   lerp,
   lerpAngle,
   type GameEvent,
@@ -24,6 +24,8 @@ import {
 } from "@halogen/shared";
 import type { AudioEngine } from "../audio/AudioEngine";
 import type { Input } from "../core/Input";
+import { PAD_TURN_RATE, type PadMenuKey } from "../core/Gamepad";
+import { padNavigate } from "../ui/PadNav";
 import { verticalFov, type Action, type Quality, type Settings } from "../core/Settings";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import type { SurfaceKind } from "../render/Effects";
@@ -48,6 +50,8 @@ export interface ClientGameCallbacks {
 const STREAKS: Record<number, string> = { 3: "On a roll", 5: "Rampage", 8: "Unstoppable", 12: "Halogen" };
 const MAX_TICKS_PER_FRAME = 6;
 const MOUSE_SCALE = 0.00075;
+/** Scratch for the debug hitbox overlay. */
+const _dbgHead = { x: 0, y: 0, z: 0 };
 
 /**
  * Third-person camera, relative to the eye: right, up and back (m). Close to centre so the operator stands in front of
@@ -75,7 +79,7 @@ const recovered = (v0: number, v1: number, c: number) =>
 
 /** Map material → impact/footstep surface class. */
 const surfaceOf = (m: MaterialId | null): SurfaceKind =>
-  m && /metal|trim|container|hazard|glow|drum|pipe|grating|paint|cladding|glass|shutter|ammo|rail/i.test(m) ? "metal" : m && /crate|rubber|pallet|wood/i.test(m) ? "polymer" : "concrete";
+  m && /metal|trim|container|hazard|glow|drum|pipe|grating|paint|cladding|ribbed|roofTile|glass|shutter|ammo|rail/i.test(m) ? "metal" : m && /crate|rubber|pallet|wood/i.test(m) ? "polymer" : "concrete";
 
 /** Pooled per-player interpolation result (no per-frame allocation). */
 interface Interp {
@@ -218,6 +222,7 @@ export class ClientGame {
     this.unsub.push(
       input.onPress((a) => this.onAction(a)),
       input.onLockChange((locked) => this.onLockChange(locked)),
+      input.onPadMenu((k) => this.onPadMenu(k)),
       settings.onChange((d) => {
         this.hud.setSettings(d);
         this.dmgNums.enabled = d.damageNumbers;
@@ -336,18 +341,31 @@ export class ClientGame {
         }
       }
       const c = ip.crouch;
-      const sp = Math.hypot(p.vel.x, p.vel.z);
-      const run = Math.min(1, sp / 4) * (1 - c);
-      const fx = sp > 1e-3 ? (p.vel.x / sp) * RUN_HEAD_FORWARD * run : 0;
-      const fz = sp > 1e-3 ? (p.vel.z / sp) * RUN_HEAD_FORWARD * run : 0;
-      head.position.set(ip.pos.x + fx, ip.pos.y + HITBOX.headOffsetStand + (HITBOX.headOffsetCrouch - HITBOX.headOffsetStand) * c - RUN_HEAD_DROP * run, ip.pos.z + fz);
-      const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c;
+      const hc = headCenter({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: c, alive: true, vx: p.vel.x, vz: p.vel.z, slide: p.sliding ? 1 : 0 }, _dbgHead);
+      head.position.set(hc.x, hc.y, hc.z);
+      const top = HITBOX.bodyTopStand + (HITBOX.bodyTopCrouch - HITBOX.bodyTopStand) * c - (p.sliding ? SLIDE_BODY_DROP : 0);
       body.scale.set(1, top - HITBOX.bodyBottom, 1);
       body.position.set(ip.pos.x, ip.pos.y + (HITBOX.bodyBottom + top) / 2, ip.pos.z);
       head.visible = body.visible = true;
       n++;
     }
     for (let i = n * 2; i < g.children.length; i++) g.children[i].visible = false;
+  }
+
+  /** Controller: Start opens / closes the pause menu; the D-pad, stick, A and B drive overlays. */
+  private onPadMenu(k: PadMenuKey) {
+    if (this.input.enabled) {
+      if (k === "start") this.input.exitLock();
+      return;
+    }
+    const ov = this.overlay;
+    if (!ov) return;
+    const pause = ov.querySelector('[aria-label="Pause menu"]');
+    if ((k === "start" || k === "back") && pause) {
+      ov.querySelector<HTMLElement>(".btn.primary")?.click();
+      return;
+    }
+    padNavigate(ov, k);
   }
 
   private onLockChange(locked: boolean) {
@@ -404,11 +422,11 @@ export class ClientGame {
     this.minimap.reset();
       this.death.hide();
       this.gfx.showViewmodel = true;
-      if (!this.input.locked) this.showLobby();
+      if (!this.input.engaged) this.showLobby();
       else this.hideOverlay();
     } else if (phase === "live" && was === "waiting") {
       this.hud.notice("Match started", `First to ${this.cur.killLimit}`, true);
-      if (this.input.locked) this.hideOverlay();
+      if (this.input.engaged) this.hideOverlay();
       else this.showOverlay(clickToPlay("Click to deploy", `Match started · ${this.subtitle()}`, () => this.engage()));
     }
   }
@@ -437,7 +455,7 @@ export class ClientGame {
     this.adsToggled = this.crouchToggled = this.sprintToggled = false;
     this.overviewTime = 0;
     this.audio.cancelReload();
-    if (this.input.locked) this.input.exitLock();
+    if (this.input.engaged) this.input.exitLock();
     this.teamPick?.reset(true);
     this.showTeamPick();
   }
@@ -462,7 +480,7 @@ export class ClientGame {
       if (pickOpen || !this.overlay) this.showResults();
       return;
     }
-    if (this.input.locked) this.hideOverlay();
+    if (this.input.engaged) this.hideOverlay();
     else if (pickOpen || !this.overlay) this.showOverlay(clickToPlay("Click to deploy", `${team >= 0 ? `${TEAM_NAMES[team]} · ` : ""}${this.subtitle()}`, () => this.engage()));
   }
 
@@ -564,8 +582,18 @@ export class ClientGame {
     const i = this.input;
     const d = this.settings.data;
     const on = (a: Action) => i.isActive(a);
-    const moveZ = (i.isDown("forward") ? 1 : 0) - (i.isDown("back") ? 1 : 0);
-    const moveX = (i.isDown("right") ? 1 : 0) - (i.isDown("left") ? 1 : 0);
+    let moveZ = (i.isDown("forward") ? 1 : 0) - (i.isDown("back") ? 1 : 0);
+    let moveX = (i.isDown("right") ? 1 : 0) - (i.isDown("left") ? 1 : 0);
+    if (i.enabled && i.pad.connected) {
+      // Left stick: analog (the sim scales speed by the input magnitude); keys still add on top.
+      moveX += i.pad.moveX;
+      moveZ += i.pad.moveZ;
+      const m = Math.hypot(moveX, moveZ);
+      if (m > 1) {
+        moveX /= m;
+        moveZ /= m;
+      }
+    }
     if (moveZ <= 0) this.sprintToggled = false;
     let buttons = 0;
     if (on("fire")) buttons |= Btn.Fire;
@@ -597,7 +625,9 @@ export class ClientGame {
     this.frameMouse = [this.frameMouse[0] + mdx, this.frameMouse[1] + mdy];
     const id = this.session.localId;
     const meNow = this.curById.get(id) ?? this.me(this.cur);
-    if (!this.input.enabled || meNow?.alive === false || meNow?.pending === true || (mdx === 0 && mdy === 0)) return;
+    const pad = this.input.pad;
+    const padLook = this.input.enabled && pad.connected && dt > 0 && (pad.lookX !== 0 || pad.lookY !== 0);
+    if (!this.input.enabled || meNow?.alive === false || meNow?.pending === true || (mdx === 0 && mdy === 0 && !padLook)) return;
     const d = this.settings.data;
     const w = meNow ? WEAPONS[meNow.weapon] : WEAPONS.vanta;
     // ADS from the two newest snapshots, interpolated (the sim ramps it per 60 Hz tick).
@@ -610,9 +640,16 @@ export class ClientGame {
     // Aim assist (opt-in): friction only, never pulls the view; eased in updateAssist.
     const sens = d.sensitivity * MOUSE_SCALE * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads) * (1 - this.assistW);
     const p0 = this.pitch;
-    const dYaw = -mdx * sens;
+    let dYaw = -mdx * sens;
+    let dPitch = -mdy * sens * d.sensitivityY * (d.invertY ? -1 : 1);
+    if (padLook) {
+      // Right stick: a turn rate (rad/s), scaled by the same ADS blend and aim-assist friction as the mouse.
+      const rate = PAD_TURN_RATE * d.padSensitivity * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads) * (1 - this.assistW) * dt;
+      dYaw -= pad.lookX * rate;
+      dPitch -= pad.lookY * rate * 0.75 * d.sensitivityY * (d.invertY ? -1 : 1);
+    }
     this.yaw += dYaw;
-    this.pitch -= mdy * sens * d.sensitivityY * (d.invertY ? -1 : 1);
+    this.pitch += dPitch;
     this.pitch = THREE.MathUtils.clamp(this.pitch, -1.53, 1.53);
     // Mouse movement against the kick counts as countered recoil.
     this.recoilCompP = within(this.recoilCompP - (this.pitch - p0), this.viewRecoilP);
@@ -1095,7 +1132,7 @@ export class ClientGame {
   private readonly _aimT = new THREE.Vector3();
   private readonly _aimO = { x: 0, y: 0, z: 0 };
   private readonly _aimD = { x: 0, y: 0, z: 0 };
-  private readonly _aimPose = { x: 0, y: 0, z: 0, crouch: 0, alive: true, vx: 0, vz: 0 };
+  private readonly _aimPose = { x: 0, y: 0, z: 0, crouch: 0, alive: true, vx: 0, vz: 0, slide: 0 };
 
   /**
    * Third person: where does the crosshair ray (mouse aim, no recoil) hit, seen from the camera as
@@ -1136,6 +1173,7 @@ export class ClientGame {
       pose.crouch = p.crouch;
       pose.vx = p.vel.x;
       pose.vz = p.vel.z;
+      pose.slide = p.sliding ? 1 : 0;
       const r = hitTestPose(pose, o, dirv, best);
       if (r && r.t < best) best = r.t;
     }
@@ -1244,7 +1282,7 @@ export class ClientGame {
       // Teammates have nameplates; the crosshair tag is for enemies.
       if (me && this.cur.mode !== "ffa" && p.color === me.color) continue;
       const ip = this.interpPlayer(p.id, alpha)!;
-      const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true, vx: p.vel.x, vz: p.vel.z }, o, dir, best);
+      const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true, vx: p.vel.x, vz: p.vel.z, slide: p.sliding ? 1 : 0 }, o, dir, best);
       if (r && r.t < best) {
         best = r.t;
         target = p;
@@ -1499,7 +1537,7 @@ export class ClientGame {
       return;
     }
     this.hud.notice("New match", `First to ${this.cur.killLimit}`, true);
-    if (!this.input.locked) this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
+    if (!this.input.engaged) this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
     else this.hideOverlay();
   }
 

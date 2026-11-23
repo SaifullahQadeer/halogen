@@ -6,7 +6,7 @@ import { rankPlayers, scoreTables } from "./Scoreboard";
 import { SettingsPanel } from "./SettingsPanel";
 
 export const clickToPlay = (text: string, sub: string, onClick: () => void) =>
-  h("div", { class: "click-to-play", onclick: () => onClick() }, h("div", { class: "cta" }, text), h("div", { class: "muted" }, sub));
+  h("div", { class: "click-to-play", onclick: () => onClick() }, h("div", { class: "cta" }, text), h("div", { class: "muted" }, sub), h("div", { class: "pad-hint" }, "Controller: press A"));
 
 export const confirmDialog = (title: string, body: string, confirmLabel: string, onConfirm: () => void, onCancel: () => void) =>
   h(

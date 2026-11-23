@@ -1,3 +1,4 @@
+import { PadState, type PadMenuKey } from "./Gamepad";
 import type { Action, Settings } from "./Settings";
 
 /**
@@ -20,6 +21,18 @@ export class Input {
   captureNext: ((code: string) => void) | null = null;
   /** Dev-only: accept mouse input without pointer lock (automated testing). */
   bypassLock = false;
+  /** Controller state (sticks, held buttons), refreshed by `pollPad()` once per frame. */
+  readonly pad = new PadState();
+  /**
+   * Playing with a controller: input is live without pointer lock (a gamepad press cannot
+   * request it). Behaves like a lock for listeners: `onLockChange` fires on enter/exit.
+   */
+  padPlay = false;
+  /** Which device was used last: decides whether "deploy" grabs the mouse or just starts playing. */
+  private lastDevice: "kbm" | "pad" = "kbm";
+  private padLatched = new Set<Action>();
+  private padShown = false;
+  private menuListeners = new Set<(k: PadMenuKey) => void>();
 
   constructor(
     private readonly settings: Settings,
@@ -73,7 +86,52 @@ export class Input {
     return () => this.pressListeners.delete(l);
   }
 
+  /** Pointer locked, or playing on a controller. */
+  get engaged(): boolean {
+    return this.locked || this.padPlay;
+  }
+
+  get padPreferred(): boolean {
+    return this.lastDevice === "pad" && this.pad.connected;
+  }
+
+  /** Controller menu navigation edges (D-pad / stick / A / B / Start). */
+  onPadMenu(l: (k: PadMenuKey) => void) {
+    this.menuListeners.add(l);
+    return () => this.menuListeners.delete(l);
+  }
+
+  /** Read the controller once per frame and route presses (call before the game frame). */
+  pollPad() {
+    const d = this.settings.data;
+    this.pad.poll({ deadzone: d.padDeadzone, sensitivity: d.padSensitivity });
+    if (this.padShown !== this.pad.connected) {
+      this.padShown = this.pad.connected;
+      document.body.classList.toggle("has-pad", this.padShown);
+    }
+    if (!this.pad.connected) return;
+    if (this.pad.takeActivity()) this.lastDevice = "pad";
+    for (const k of this.pad.menu) for (const l of this.menuListeners) l(k);
+    if (!this.enabled) return;
+    for (const a of this.pad.pressed) {
+      this.padLatched.add(a);
+      for (const l of this.pressListeners) l(a);
+    }
+  }
+
+  /** Start playing without pointer lock (controller). */
+  enterPad() {
+    if (this.padPlay) return;
+    this.padPlay = true;
+    for (const l of this.lockListeners) l(true);
+  }
+
   async requestLock(): Promise<boolean> {
+    if (this.padPlay) return true;
+    if (this.padPreferred) {
+      this.enterPad();
+      return true;
+    }
     if (this.locked) return true;
     try {
       // Raw (unaccelerated) mouse input where supported.
@@ -91,22 +149,28 @@ export class Input {
   }
 
   exitLock() {
+    if (this.padPlay) {
+      this.padPlay = false;
+      this.releaseAll();
+      for (const l of this.lockListeners) l(false);
+    }
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
   isDown(a: Action): boolean {
     const code = this.settings.data.bindings[a];
-    return !!code && this.down.has(code);
+    return (!!code && this.down.has(code)) || (this.enabled && this.pad.held.has(a));
   }
 
   /** Down now, or pressed at any point since the last `endTick()`. */
   isActive(a: Action): boolean {
     const code = this.settings.data.bindings[a];
-    return !!code && (this.down.has(code) || this.latched.has(code));
+    return (!!code && (this.down.has(code) || this.latched.has(code))) || (this.enabled && (this.pad.held.has(a) || this.padLatched.has(a)));
   }
 
   endTick() {
     this.latched.clear();
+    this.padLatched.clear();
   }
 
   consumeMouse(): [number, number] {
@@ -125,6 +189,7 @@ export class Input {
   releaseAll() {
     this.down.clear();
     this.latched.clear();
+    this.padLatched.clear();
     this.mouseDX = this.mouseDY = 0;
   }
 
@@ -137,6 +202,7 @@ export class Input {
       cb(code);
       return;
     }
+    this.lastDevice = "kbm";
     if (!this.enabled) return;
     const actions = this.codeToActions.get(code);
     if (!this.down.has(code)) {
@@ -170,6 +236,7 @@ export class Input {
   };
 
   private onMouseDown = (e: MouseEvent) => {
+    this.lastDevice = "kbm";
     if (!this.captureNext && !this.locked && !this.bypassLock) return;
     this.press(`Mouse${e.button}`, e);
   };

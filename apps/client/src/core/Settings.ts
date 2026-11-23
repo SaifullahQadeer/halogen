@@ -87,6 +87,10 @@ export interface SettingsData {
   minimapRotate: boolean;
   /** Mouse aim assist: slows the crosshair over an enemy (0 off, 1 low, 2 medium). */
   aimAssist: number;
+  /** Controller: look speed multiplier (1 = default). */
+  padSensitivity: number;
+  /** Controller: stick dead zone (fraction of full travel). */
+  padDeadzone: number;
   /** Paint finish per weapon (FinishId, see render/GunFinish.ts). */
   gunFinish: Record<string, string>;
   crosshair: {
@@ -141,6 +145,8 @@ export const DEFAULT_SETTINGS: SettingsData = {
   minimap: true,
   minimapRotate: true,
   aimAssist: 0,
+  padSensitivity: 1,
+  padDeadzone: 0.15,
   gunFinish: { vanta: "factory", breaker: "factory", ravager: "factory", lance: "factory", sting: "factory", hornet: "factory", mp40: "factory" },
   crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: true, outline: true, dynamic: true },
   quality: "high",

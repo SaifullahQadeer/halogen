@@ -169,7 +169,7 @@ export class MaterialLibrary {
   private createPhoto(id: MaterialId): SurfaceDef | null {
     const t = this.tex;
     const p = (pid: PhotoId) => t.photo(pid);
-    const tint = (pid: PhotoId, c: number, keep = 0.15, gain = 1) => t.photoTinted(pid, c, keep, gain);
+    const tint = (pid: PhotoId, c: number, keep = 0.15, gain = 1, flat = 0) => t.photoTinted(pid, c, keep, gain, flat);
     switch (id) {
       case "floor":
         return this.photoStd(tint("concrete_floor_worn_001", 0xb3afa7, 0.4, 1.22), 3.2);
@@ -211,6 +211,38 @@ export class MaterialLibrary {
         return this.photoStd(tint("weathered_planks", 0xb28c5c, 0.4, 1.25), 1.0);
       case "dirt":
         return this.photoStd(tint("dry_ground_rocks", 0x9a8b74, 0.5, 1.0), 4.5);
+      case "grass":
+        return this.photoStd(tint("dry_ground_rocks", 0x6c8a44, 0.35, 1.0), 4.5);
+      case "plaster":
+        return this.photoStd(tint("concrete_wall_008", 0xdad2bd, 0.3, 1.18), 4.8);
+      case "roofTile":
+        return this.photoStd(tint("worn_corrugated_iron", 0x80402f, 0.4, 0.95), 2.2);
+      // HARBOR palette: pale lavender slabs, blue painted steel, warm stucco, lavender ribbed panels, grey containers.
+      case "paving":
+        return this.photoStd(t.paving(tint("concrete_floor_worn_001", 0xd6d1da, 0.2, 1.2)), 8.8);
+      case "asphalt":
+        return this.photoStd(tint("concrete_floor_worn_001", 0x7b7e8c, 0.25, 1.1), 3.2);
+      case "paintBlue":
+        return this.photoStd(tint("worn_corrugated_iron", 0x3f6fb8, 0.3, 1.1, 0.55), 2.2);
+      case "stucco":
+        return this.photoStd(tint("concrete_wall_008", 0xdcd0d4, 0.12, 1.25), 4.8);
+      case "ribbed":
+        return this.photoStd(tint("worn_corrugated_iron", 0xb9b5c6, 0.35, 1.1, 0.55), 2.2);
+      case "paintRed":
+        return this.photoStd(tint("worn_corrugated_iron", 0xd9634a, 0.25, 1.1, 0.55), 2.2);
+      // HOMESTEAD in the same family: flat clean greens, cream plaster, warm clay, painted white wood, pale honey planks.
+      case "lawn":
+        return this.photoStd(tint("dry_ground_rocks", 0x86b44e, 0.2, 1.15, 0.6), 6.0);
+      case "hedge":
+        return this.photoStd(tint("dry_ground_rocks", 0x4f9a42, 0.15, 1.05, 0.6), 2.0);
+      case "cream":
+        return this.photoStd(tint("concrete_wall_008", 0xf1e3c4, 0.1, 1.25, 0.4), 4.8);
+      case "clay":
+        return this.photoStd(tint("worn_corrugated_iron", 0xdc7a45, 0.2, 1.1, 0.55), 2.2);
+      case "whiteWood":
+        return this.photoStd(tint("weathered_planks", 0xfff8ee, 0.05, 2.4, 0.8), 1.6);
+      case "woodPale":
+        return this.photoStd(tint("weathered_planks", 0xf2cf94, 0.12, 2.1, 0.6), 1.2);
       case "padBlue":
         return this.photoStd(tint("concrete_floor_worn_001", 0x4f7fc0, 0.25, 1.05), 3.2);
       case "padRed":
@@ -321,6 +353,36 @@ export class MaterialLibrary {
       }
       case "dirt":
         return this.std({ color: 0x8a7558, roughness: 1, metalness: 0 }, 4);
+      case "grass":
+        return this.std({ color: 0x5d7a3a, roughness: 1, metalness: 0 }, 4);
+      case "plaster":
+        return this.std({ color: 0xcfc8b4, roughness: 0.95, metalness: 0 }, 3);
+      case "roofTile":
+        return this.std({ color: 0x7a3a2c, roughness: 0.9, metalness: 0 }, 3);
+      case "paving":
+        return this.std({ map: t.paving(null).map, roughness: 0.95, metalness: 0 }, 8.8);
+      case "asphalt":
+        return this.std({ color: 0x4a4c56, roughness: 0.95, metalness: 0 }, 3);
+      case "paintBlue":
+        return this.std({ color: 0x3b64a8, roughness: 0.85, metalness: 0 }, 2);
+      case "stucco":
+        return this.std({ color: 0xcbc0bf, roughness: 0.95, metalness: 0 }, 3);
+      case "ribbed":
+        return this.std({ color: 0xb0acbd, roughness: 0.9, metalness: 0 }, 2);
+      case "paintRed":
+        return this.std({ color: 0xc4553f, roughness: 0.85, metalness: 0 }, 2);
+      case "lawn":
+        return this.std({ color: 0x7aa84a, roughness: 1, metalness: 0 }, 6);
+      case "hedge":
+        return this.std({ color: 0x4a8f3d, roughness: 1, metalness: 0 }, 2);
+      case "cream":
+        return this.std({ color: 0xe4d7ba, roughness: 0.95, metalness: 0 }, 3);
+      case "clay":
+        return this.std({ color: 0xcf6b42, roughness: 0.9, metalness: 0 }, 2);
+      case "whiteWood":
+        return this.std({ color: 0xeeeae0, roughness: 0.9, metalness: 0 }, 2);
+      case "woodPale":
+        return this.std({ color: 0xd9b985, roughness: 0.9, metalness: 0 }, 2);
       case "padBlue":
         return this.std({ color: 0x3f6aa6, roughness: 0.9, metalness: 0 }, 3);
       case "padRed":

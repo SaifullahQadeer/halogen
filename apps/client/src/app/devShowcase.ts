@@ -96,6 +96,156 @@ export const showcase = (gfx: GameRenderer, o: ShowcaseOptions = {}) => {
   return staged.length;
 };
 
+export interface MotionSheetOptions {
+  /** Snapshot overrides at time t (s): vel, crouch, sliding, grounded, ads... */
+  pose: (t: number) => Partial<PlayerSnapshot>;
+  /** Seconds simulated before the first captured frame. */
+  warm?: number;
+  frames?: number;
+  /** Seconds between captured frames. */
+  step?: number;
+  /** Camera angle around the operator relative to its facing (0 = front, π/2 = its right side). */
+  angle?: number;
+  distance?: number;
+  yaw?: number;
+  cell?: [number, number];
+  cols?: number;
+}
+
+/**
+ * Dev-only: animate one operator through `pose(t)` and paste frames side by side into a contact
+ * sheet shown over the page (click it to close). Returns the sheet's data URL.
+ */
+export const motionSheet = (gfx: GameRenderer, o: MotionSheetOptions) => {
+  for (const a of staged) a.dispose();
+  staged = [];
+  document.getElementById("motion-sheet")?.remove();
+  const a = createCombatant("sheet", 0x3fe0d0);
+  gfx.scene.add(a.root);
+  staged.push(a);
+  const pos = new THREE.Vector3(-18, 0.02, 22);
+  const yaw = o.yaw ?? 0;
+  const frames = o.frames ?? 8;
+  const step = o.step ?? 0.1;
+  const [cw, ch] = o.cell ?? [240, 300];
+  const cols = o.cols ?? Math.min(frames, 8);
+  const sheet = document.createElement("canvas");
+  sheet.width = cw * cols;
+  sheet.height = ch * Math.ceil(frames / cols);
+  const g2 = sheet.getContext("2d")!;
+  g2.fillStyle = "#222";
+  g2.fillRect(0, 0, sheet.width, sheet.height);
+  const cam = gfx.camera;
+  const src = gfx.renderer.domElement;
+  const dt = 1 / 60;
+  let t = 0;
+  const y0 = pos.y;
+  const advance = (until: number) => {
+    while (t < until - 1e-6) {
+      const q = o.pose(t);
+      const s = snap({ ...q, vel: { x: 0, y: 0, z: 0, ...(q.vel ?? {}) } });
+      pos.x += s.vel.x * dt;
+      pos.z += s.vel.z * dt;
+      pos.y = s.grounded ? y0 : pos.y + s.vel.y * dt;
+      if (pos.y < y0) pos.y = y0;
+      s.pos = { x: pos.x, y: pos.y, z: pos.z };
+      a.update(s, pos, yaw, s.pitch, dt);
+      t += dt;
+    }
+  };
+  advance(o.warm ?? 0.6);
+  // Facing direction of the operator: forward = (-sin yaw, -cos yaw).
+  const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const dir = fwd.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -(o.angle ?? Math.PI / 2));
+  gfx.showViewmodel = false;
+  for (let i = 0; i < frames; i++) {
+    if (i > 0) advance(t + step);
+    cam.position.copy(pos).addScaledVector(dir, o.distance ?? 3.2);
+    cam.position.y = pos.y + 1.0;
+    cam.lookAt(pos.x, pos.y + 0.9, pos.z);
+    cam.fov = 40;
+    cam.updateProjectionMatrix();
+    gfx.render(1);
+    const sw = src.width,
+      sh = src.height;
+    const k = Math.min(sw / cw, sh / ch);
+    g2.drawImage(src, (sw - cw * k) / 2, (sh - ch * k) / 2, cw * k, ch * k, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch);
+    g2.fillStyle = "#fff";
+    g2.font = "13px sans-serif";
+    g2.fillText(`t=${t.toFixed(2)}`, (i % cols) * cw + 6, Math.floor(i / cols) * ch + 16);
+  }
+  sheet.id = "motion-sheet";
+  Object.assign(sheet.style, { position: "fixed", left: "0", top: "0", zIndex: "9999", maxWidth: "100vw", maxHeight: "100vh", background: "#222" });
+  sheet.onclick = () => sheet.remove();
+  document.body.append(sheet);
+  return sheet.width + "x" + sheet.height;
+};
+
+/** One step of a probe script: snapshot overrides plus the feet height `y` and an optional label. */
+export type ProbeStep = Partial<PlayerSnapshot> & { y?: number; tag?: string };
+
+/**
+ * Dev-only: drive one operator through `script(t)` at 60 fps and log, every `every` frames, the lower toe,
+ * hips and head heights above the feet and the gun's angle off the aim (deg). For checking animations by numbers.
+ */
+export const probeMotion = (gfx: GameRenderer, script: (t: number) => ProbeStep, frames = 120, every = 3) => {
+  const a = createCombatant("probe", 0x3fe0d0);
+  gfx.scene.add(a.root);
+  const bones: Record<string, THREE.Object3D> = {};
+  a.root.traverse((o) => {
+    const n = o.name.replace(/.*mixamorig:?/, "");
+    if (/^(LeftToeBase|RightToeBase|Hips|Head)$/.test(n) && !bones[n]) bones[n] = o;
+  });
+  const pos = new THREE.Vector3(-18, 0, 22);
+  const wy = (o: THREE.Object3D) => {
+    o.updateWorldMatrix(true, false);
+    return o.matrixWorld.elements[13];
+  };
+  const rows: string[] = [];
+  // Foot skate: horizontal speed of a toe while it is planted (within 4 cm of the floor), averaged.
+  const feet = [bones.LeftToeBase, bones.RightToeBase];
+  const last = feet.map(() => new THREE.Vector3(NaN, 0, 0));
+  const skates: number[] = [];
+  let planted = 0;
+  const wv = new THREE.Vector3();
+  for (let f = 0; f < frames; f++) {
+    const t = f / 60;
+    const o = script(t);
+    const s = snap({ ...o, vel: { x: 0, y: 0, z: 0, ...(o.vel ?? {}) } });
+    pos.x += s.vel.x / 60;
+    pos.z += s.vel.z / 60;
+    pos.y = o.y ?? 0;
+    s.pos = { x: pos.x, y: pos.y, z: pos.z };
+    a.update(s, pos, o.yaw ?? 0, o.pitch ?? 0, 1 / 60);
+    feet.forEach((b, i) => {
+      b.updateWorldMatrix(true, false);
+      wv.setFromMatrixPosition(b.matrixWorld);
+      const p0 = last[i];
+      if (f > 30 && !Number.isNaN(p0.x) && wv.y - pos.y < 0.015 && p0.y - pos.y < 0.015) {
+        skates.push(Math.hypot(wv.x - p0.x, wv.z - p0.z) * 60);
+        planted++;
+      }
+      p0.copy(wv);
+    });
+    if (f % every) continue;
+    const toe = Math.min(wy(bones.LeftToeBase), wy(bones.RightToeBase)) - pos.y;
+    let gunErr = NaN;
+    const fwd = (a as { gunForward?: (v: THREE.Vector3) => THREE.Vector3 | null }).gunForward?.(new THREE.Vector3());
+    if (fwd) {
+      const yaw = o.yaw ?? 0,
+        pitch = o.pitch ?? 0;
+      const aim = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+      gunErr = THREE.MathUtils.radToDeg(aim.angleTo(fwd));
+    }
+    rows.push(`${t.toFixed(2)} ${o.tag ?? ""} toe ${toe.toFixed(2)} hips ${(wy(bones.Hips) - pos.y).toFixed(2)} head ${(wy(bones.Head) - pos.y).toFixed(2)} gun ${gunErr.toFixed(1)}`);
+  }
+  a.root.removeFromParent();
+  a.dispose();
+  skates.sort((x, y) => x - y);
+  rows.push(`planted-foot skate ${planted ? skates[planted >> 1].toFixed(2) : "-"} m/s over ${planted} foot-frames`);
+  return rows.join("\n");
+};
+
 /** Dev-only: render one frame from a fixed camera (app loop must be frozen). */
 export const look = (gfx: GameRenderer, from: [number, number, number], at: [number, number, number], fov = 62) => {
   const c = gfx.camera;

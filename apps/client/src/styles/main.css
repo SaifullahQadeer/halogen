@@ -55,6 +55,10 @@ html, body {
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.pad-hint { display: none; margin-top: 10px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.has-pad .pad-hint { display: block; }
+/* Controller menu highlight (ui/PadNav.ts) */
+.pad-focus { outline: 3px solid var(--accent); outline-offset: 3px; box-shadow: 0 0 0 6px rgba(255, 194, 26, 0.18); }
 
 .hidden { display: none !important; }
 .display { font-family: var(--font-display); letter-spacing: 0.04em; text-transform: uppercase; }

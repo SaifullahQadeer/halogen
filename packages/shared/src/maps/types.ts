@@ -38,7 +38,22 @@ export type MaterialId =
   | "railYellow"
   | "dirt"
   | "padBlue"
-  | "padRed";
+  | "padRed"
+  | "grass"
+  | "plaster"
+  | "roofTile"
+  | "paving"
+  | "asphalt"
+  | "paintBlue"
+  | "stucco"
+  | "ribbed"
+  | "paintRed"
+  | "lawn"
+  | "hedge"
+  | "cream"
+  | "clay"
+  | "whiteWood"
+  | "woodPale";
 
 /** Oriented box — the only collision primitive used by maps. */
 export interface BoxDef {

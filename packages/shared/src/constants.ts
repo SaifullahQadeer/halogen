@@ -19,8 +19,8 @@ export const PLAYER = {
 } as const;
 
 export const MOVE = {
-  walkSpeed: 7.5,
-  sprintSpeed: 7.8,
+  walkSpeed: 6.6,
+  sprintSpeed: 6.9,
   crouchSpeed: 3.3,
   adsSpeed: 4.2,
   /**
@@ -36,7 +36,7 @@ export const MOVE = {
   /** Grace window after leaving ground in which a jump is still allowed. */
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
-  slideSpeed: 19,
+  slideSpeed: 15,
   slideDuration: 0.95,
   slideCooldown: 1,
   slideFriction: 1.6,

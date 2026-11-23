@@ -1,5 +1,6 @@
 import { ACTION_LABELS, bindingLabel, type Action, type Settings, type SettingsData } from "../core/Settings";
 import type { Input } from "../core/Input";
+import { PAD_LAYOUT } from "../core/Gamepad";
 import { field, row, segmented, slider, toggle } from "./controls";
 import { clear, escapeName, h } from "./dom";
 import { buildCrosshair } from "./Crosshair";
@@ -35,7 +36,7 @@ const CREDITS: [string, string][] = [
 const card = (title: string, ...kids: (HTMLElement | null)[]) => h("section", { class: "set-card" }, h("h3", null, title), ...kids);
 
 const RESET_KEYS: Record<Tab, (keyof SettingsData)[]> = {
-  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob","damageNumbers", "tracers", "showFps", "showNetStats", "minimap", "minimapRotate", "aimAssist"],
+  gameplay: ["sensitivity", "sensitivityY", "adsSensitivity", "invertY", "fov", "toggleCrouch", "toggleAds", "toggleSprint", "viewBob","damageNumbers", "tracers", "showFps", "showNetStats", "minimap", "minimapRotate", "aimAssist", "padSensitivity", "padDeadzone"],
   crosshair: ["crosshair"],
   video: ["quality", "qualityAuto", "renderScale", "dynamicResolution", "paintedStyle"],
   audio: ["masterVolume", "sfxVolume", "ambienceVolume"],
@@ -136,6 +137,12 @@ export class SettingsPanel {
             slider({ label: "Field of view", min: 70, max: 120, step: 1, value: d.fov, format: (v) => `${v}°`, hint: "Horizontal, at 16:9", onInput: (v) => this.set((s) => (s.fov = v)) }),
           ),
           row("Invert vertical look", toggle(d.invertY, (v) => this.set((s) => (s.invertY = v)), "Invert vertical look")),
+          h(
+            "div",
+            { class: "grid-2" },
+            slider({ label: "Controller look speed", min: 0.3, max: 3, step: 0.05, value: d.padSensitivity, format: (v) => `${v.toFixed(2)}×`, hint: "Right stick, at full tilt", onInput: (v) => this.set((s) => (s.padSensitivity = v)) }),
+            slider({ label: "Controller dead zone", min: 0.05, max: 0.4, step: 0.01, value: d.padDeadzone, format: (v) => `${Math.round(v * 100)}%`, hint: "Raise it if the view drifts", onInput: (v) => this.set((s) => (s.padDeadzone = v)) }),
+          ),
           field(
             "Aim assist",
             segmented({ options: [{ value: 0, label: "Off" }, { value: 1, label: "Low" }, { value: 2, label: "Medium" }], value: d.aimAssist, onChange: (v) => this.set((s) => (s.aimAssist = v)) }),
@@ -266,7 +273,10 @@ export class SettingsPanel {
         );
         break;
       case "controls":
-        b.append(card("Key bindings", this.bindingsTable(), h("div", { class: "hint" }, "Click a binding, then press a key or mouse button. Esc cancels. Mouse wheel always cycles weapons.")));
+        b.append(
+          card("Key bindings", this.bindingsTable(), h("div", { class: "hint" }, "Click a binding, then press a key or mouse button. Esc cancels. Mouse wheel always cycles weapons.")),
+          card("Controller", this.padTable(), h("div", { class: "hint" }, "Plug in or pair a controller and press any button. Start pauses; in menus use the D-pad or left stick and A. Look speed and dead zone are under Gameplay › Aim.")),
+        );
         break;
       case "about":
         b.append(
@@ -278,6 +288,17 @@ export class SettingsPanel {
         );
         break;
     }
+  }
+
+  /** Read-only controller layout (standard mapping: Xbox names, PlayStation pads report the same order). */
+  private padTable() {
+    const grid = h("div", { class: "binds" });
+    const byAction = new Map<Action, string[]>();
+    for (const m of PAD_LAYOUT) byAction.set(m.action, [...(byAction.get(m.action) ?? []), m.label]);
+    const rows: [string, string][] = [["Move", "Left stick"], ["Look", "Right stick"]];
+    for (const [a, labels] of byAction) rows.push([ACTION_LABELS[a], labels.join(" / ")]);
+    for (const [what, keys] of rows) grid.append(h("div", { class: "bind-row" }, h("span", null, what), h("span", { class: "keycap" }, keys)));
+    return grid;
   }
 
   private bindingsTable() {

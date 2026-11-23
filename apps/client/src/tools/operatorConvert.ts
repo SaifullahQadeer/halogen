@@ -568,7 +568,11 @@ const loadFbx = async (loader: FBXLoader, name: string): Promise<THREE.Group> =>
   throw err;
 };
 
-export const convertOperators = async (): Promise<Report> => {
+/**
+ * `clipsOnly`: rebuild only `operator-anims.glb` and the clip entries of `operators.json` (anims, frame, speeds, phases,
+ * clips); the characters already listed there (e.g. the operator built by convertCharacterGlb) are kept as they are.
+ */
+export const convertOperators = async (opt: { clipsOnly?: boolean } = {}): Promise<Report> => {
   const list = (await (await fetch("/__assets/mixamo")).json()) as { files: { name: string; size: number }[] };
   looseFiles = ((await (await fetch("/__assets/mixamo/textures")).json()) as { files: string[] }).files;
   if (!list.files.length) throw new Error("No .fbx files in assets-src/mixamo");
@@ -611,8 +615,9 @@ export const convertOperators = async (): Promise<Report> => {
     if (!animRoot && !skin) animRoot = obj;
     if (!chars.length && skin && !animRoot) chars.push({ file: f.name, obj }); // skinned animation as fallback character
   }
-  if (!chars.length) throw new Error("No character FBX (download one character With Skin, T-pose)");
-  animRoot ??= chars[0].obj;
+  if (!chars.length && !opt.clipsOnly) throw new Error("No character FBX (download one character With Skin, T-pose)");
+  animRoot ??= chars[0]?.obj ?? null;
+  if (!animRoot) throw new Error("No skeleton to export the clips with");
   const need: ClipKey[] = ["idle", "aimIdle", "runF", "runB", "runL", "runR", "jumpLoop", "reload", "death"];
   report.missing = ALL_KEYS.filter((k) => !clips.has(k));
   for (const k of need) if (!clips.has(k)) log(`warning: no "${k}" clip — the game falls back to the nearest one`);
@@ -656,6 +661,16 @@ export const convertOperators = async (): Promise<Report> => {
     clips: Object.fromEntries([...clips].map(([k, c]) => [k, c.duration])),
     characters: [] as { file: string; lod?: string; name: string; hipsY: number; frame: HipsFrame | null }[],
   };
+
+  if (opt.clipsOnly) {
+    // Keep the shipped characters (and any extra fields such as fistFingers) exactly as they are.
+    const old = (await (await fetch(`/models/operators.json?t=${Date.now()}`)).json()) as typeof manifest;
+    const merged = { ...old, ...manifest, characters: old.characters };
+    await post("operators.json", JSON.stringify(merged, null, 2));
+    log(`operators.json written (clips only, ${merged.characters.length} characters kept)`);
+    if (report.skipped.length) log(`skipped: ${report.skipped.join(", ")}`);
+    return report;
+  }
 
   for (const { file, obj } of chars) {
     obj.animations = [];

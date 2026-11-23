@@ -261,10 +261,11 @@ export class TextureLibrary {
   /**
    * Re-coloured variant of a photo set: the colour map is converted to
    * luminance and multiplied by `tint` (keeping `keep` of the original hue),
-   * then scaled by `gain`. Normal and roughness are shared.
+   * then scaled by `gain`. Normal and roughness are shared. `flat` (0..1) pulls the luminance towards its mean so
+   * a speckled photo reads as clean painted panels (the large-scale ribs stay, the grit fades).
    */
-  photoTinted(id: PhotoId, tint: number, keep = 0.15, gain = 1): TextureSet | null {
-    const key = `photo:${id}:${tint}:${keep}:${gain}`;
+  photoTinted(id: PhotoId, tint: number, keep = 0.15, gain = 1, flat = 0): TextureSet | null {
+    const key = flat > 0 ? `photo:${id}:${tint}:${keep}:${gain}:f${flat}` : `photo:${id}:${tint}:${keep}:${gain}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
     const src = this.photos.get(id);
@@ -282,11 +283,18 @@ export class TextureLibrary {
     const tr = ((tint >> 16) & 255) / 255,
       tg = ((tint >> 8) & 255) / 255,
       tb = (tint & 255) / 255;
+    let mean = 0;
+    if (flat > 0) {
+      for (let i = 0; i < d.length; i += 4) mean += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      mean /= d.length / 4;
+    }
     for (let i = 0; i < d.length; i += 4) {
       const r = d[i],
         g = d[i + 1],
         b = d[i + 2];
-      const l = (0.299 * r + 0.587 * g + 0.114 * b) * 1.35;
+      let l0 = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (flat > 0) l0 += (mean - l0) * flat;
+      const l = l0 * 1.35;
       d[i] = Math.min(255, (r * keep + l * tr * (1 - keep)) * gain);
       d[i + 1] = Math.min(255, (g * keep + l * tg * (1 - keep)) * gain);
       d[i + 2] = Math.min(255, (b * keep + l * tb * (1 - keep)) * gain);
@@ -880,6 +888,60 @@ export class TextureLibrary {
       }
       streaks(ctx, s, rng, 20, "rgba(40,38,36,1)", 0.3);
       grain(ctx, s, rng, 12);
+    });
+  }
+
+  /**
+   * HARBOR paving: pale lavender-grey slabs (4 × 4 per 8.8 m repeat, 2.2 m each) with seams, hairline
+   * cracks, orange rust stains and tufts of weeds. `base` (a tinted photo set) gives the soft mottling.
+   */
+  paving(base: TextureSet | null) {
+    return this.build(base ? "paving:photo" : "paving:flat", 1024, (ctx, s, rng) => {
+      const n = 4,
+        cell = s / n;
+      const img = base?.map.image as CanvasImageSource | undefined;
+      if (img) ctx.drawImage(img, 0, 0, s, s);
+      else {
+        ctx.fillStyle = "#b9b6c0";
+        ctx.fillRect(0, 0, s, s);
+      }
+      // Every slab a slightly different tone, edges a touch lighter on the sunny side.
+      for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+          const v = rng.int(-9, 9);
+          ctx.fillStyle = v > 0 ? `rgba(255,250,255,${(v * 0.012).toFixed(3)})` : `rgba(48,42,62,${(-v * 0.014).toFixed(3)})`;
+          ctx.fillRect(i * cell, j * cell, cell, cell);
+        }
+      blotches(ctx, s, rng, 24, "rgba(74,68,84,1)", 0.13, 0.02, 0.09); // grime
+      blotches(ctx, s, rng, 10, "rgba(196,108,54,1)", 0.3, 0.012, 0.045); // rust stains
+      cracks(ctx, s, new Rng(31337), 11, "rgba(54,50,64,0.85)", 1.8);
+      speckle(ctx, s, rng, 700, ["rgba(70,66,80,0.28)", "rgba(240,236,244,0.3)"]);
+      // Seams: a dark joint with a light lip.
+      for (let k = 0; k <= n; k++) {
+        const p = k * cell;
+        ctx.fillStyle = "rgba(255,252,255,0.22)";
+        ctx.fillRect(p + 2, 0, 3, s);
+        ctx.fillRect(0, p + 2, s, 3);
+        ctx.fillStyle = "rgba(58,54,70,0.9)";
+        ctx.fillRect(p - 2, 0, 5, s);
+        ctx.fillRect(0, p - 2, s, 5);
+      }
+      // Weeds pushing up through the joints.
+      const tuft = (x: number, y: number) => {
+        for (let b = 0; b < 8; b++) {
+          const a = -Math.PI / 2 + (rng.next() - 0.5) * 1.9;
+          const len = 14 + rng.next() * 18;
+          ctx.strokeStyle = b % 3 === 0 ? "#86c452" : b % 3 === 1 ? "#5d9a3a" : "#74b048";
+          ctx.lineWidth = 2.6 + rng.next() * 1.6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+          ctx.stroke();
+        }
+      };
+      for (let k = 0; k < 9; k++) tuft(rng.int(0, n) * cell + (rng.next() < 0.5 ? 0 : rng.next() * cell), rng.int(0, n) * cell + (rng.next() < 0.5 ? rng.next() * cell : 0));
+      grain(ctx, s, rng, 9);
     });
   }
 

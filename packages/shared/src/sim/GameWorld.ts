@@ -543,6 +543,7 @@ export class GameWorld {
         alive: t.alive,
         vx: t.vel.x,
         vz: t.vel.z,
+        slide: t.sliding ? 1 : 0,
       };
 
     const impacts: ImpactInfo[] = [];
@@ -608,7 +609,7 @@ export class GameWorld {
     // Don't blend across teleports (respawns).
     if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > 3) return f < 0.5 ? a : b;
     const lerpV = (u: number | undefined, v: number | undefined) => (u ?? 0) + ((v ?? 0) - (u ?? 0)) * f;
-    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, crouch: a.crouch + (b.crouch - a.crouch) * f, alive: true, vx: lerpV(a.vx, b.vx), vz: lerpV(a.vz, b.vz) };
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, crouch: a.crouch + (b.crouch - a.crouch) * f, alive: true, vx: lerpV(a.vx, b.vx), vz: lerpV(a.vz, b.vz), slide: lerpV(a.slide, b.slide) };
   }
 
   // ── Damage, death, spawning ─────────────────────────────────────────

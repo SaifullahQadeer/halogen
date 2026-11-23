@@ -21,6 +21,7 @@ import { NetworkSession } from "../session/NetworkSession";
 import type { Session } from "../session/Session";
 import { h } from "../ui/dom";
 import { MainMenu, type Section } from "../ui/MainMenu";
+import { padNavigate } from "../ui/PadNav";
 import { selectWeapon } from "../ui/WeaponSelect";
 
 /** "pick": the arena flies by behind the weapon window, before the match starts. */
@@ -80,6 +81,10 @@ export class App {
       await progress(0.3, "Creating renderer");
       this.gfx = new GameRenderer(this.canvas);
       this.input = new Input(this.settings, this.canvas);
+      // Controller: D-pad / stick / A move through the lobby menus (in a match ClientGame drives its overlays).
+      this.input.onPadMenu((k) => {
+        if (this.state !== "match") padNavigate(this.ui, k);
+      });
       if (this.settings.data.qualityAuto) {
         const q = this.gfx.suggestedQuality();
         this.settings.update((d) => (d.quality = q));
@@ -202,6 +207,16 @@ export class App {
           document.getElementById("ui")!.style.display = "none";
           return mod.showcase(this.gfx, opts);
         },
+        /** Contact sheet of one operator's animation over time (freezes the app loop). */
+        motionSheet: async (opts: import("./devShowcase").MotionSheetOptions) => {
+          const mod = await import("./devShowcase");
+          this.state = "loading";
+          document.getElementById("ui")!.style.display = "none";
+          return mod.motionSheet(this.gfx, opts);
+        },
+        /** Numbers for an animation script: toe / hips / head heights and gun-to-aim error over time. */
+        probeMotion: async (script: (t: number) => import("./devShowcase").ProbeStep, frames?: number, every?: number) =>
+          (await import("./devShowcase")).probeMotion(this.gfx, script, frames, every),
         /** Freeze the app loop and render from a fixed camera: look([x,y,z], [tx,ty,tz]). */
         look: async (from: [number, number, number], at: [number, number, number], fov?: number) => {
           const mod = await import("./devShowcase");
@@ -388,6 +403,7 @@ export class App {
 
   private tickFrame(dt: number, now: number, render: boolean) {
     this.last = now;
+    this.input.pollPad();
     if (this.state === "match" && this.game) {
       this.game.frame(dt);
     } else if (this.state === "menu") {
