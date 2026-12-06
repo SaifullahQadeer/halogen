@@ -30,6 +30,7 @@ interface GroupState {
   mapId?: string;
   killLimit?: number;
   timeLimit?: number;
+  botsOff?: boolean;
   players?: { forEach(cb: (p: { name: string; color: number; isBot: boolean; ready?: boolean }, id: string) => void): void };
 }
 interface GroupMember {
@@ -303,7 +304,7 @@ export class MainMenu {
   private renderGroupIfChanged() {
     const g = this.groupState();
     const st = g.st;
-    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color, m.ready]), st.mapId, st.killLimit, st.timeLimit]);
+    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color, m.ready]), st.mapId, st.killLimit, st.timeLimit, !!st.botsOff]);
     if (key === this.groupKey) return;
     const hostChanged = this.groupKey ? JSON.parse(this.groupKey)[0] !== g.hostId : true;
     this.groupKey = key;
@@ -360,6 +361,7 @@ export class MainMenu {
         hostId: g.hostId,
         members: g.members,
         mode: g.mode,
+        noBots: !!g.st.botsOff,
         mapId: g.st.mapId ?? m.mapId,
         timeLimit: g.st.timeLimit ?? m.timeLimit,
         link: `${base}/?group=${room.roomId}`,
@@ -385,6 +387,7 @@ export class MainMenu {
         pickMap: (id) => setMatch((x) => (x.mapId = id)),
         pickMode: (mode) => setMatch((x) => (x.mode = mode)),
         pickTime: (seconds) => setMatch((x) => (x.timeLimit = seconds)),
+        pickBots: (off) => room.send(Msg.LobbySettings, { botFill: off ? 0 : -1 }),
         invite: (id) => {
           if (!o.sendInvite(id, room.roomId)) return;
           this.invitedIds.add(`${room.roomId}:${id}`);

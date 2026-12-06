@@ -13,6 +13,7 @@
     "test:reconnect": "tsx scripts/reconnect-test.ts",
     "test:host": "tsx scripts/host-test.ts",
     "test:lobby": "tsx scripts/lobby-test.ts",
+    "test:nobots": "tsx scripts/nobots-test.ts",
     "test:join": "tsx scripts/join-test.ts",
     "test:group": "tsx scripts/group-test.ts",
     "check:public": "tsx scripts/public-check.ts"

@@ -88,6 +88,8 @@ export const ArenaState = schema(
     hostId: t.string(),
     /** Lobby rooms: bots added at start. */
     botFill: t.uint8(),
+    /** Lobby rooms: the host turned the bots off (humans only). */
+    botsOff: t.boolean(),
     /** Lobby rooms: bot skill ("easy" | "normal" | "hard"). */
     botDifficulty: t.string(),
     players: t.map(NetPlayer),

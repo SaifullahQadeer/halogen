@@ -368,6 +368,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const killLimit = clampInt(m.killLimit, 5, 100, s.killLimit);
     const timeLimit = clampInt(m.timeLimit, 0, 30 * 60, s.timeLimit);
     this.world.setLimits(killLimit, timeLimit);
+    // Bots: a number pins the count (0 = humans only), a negative number goes back to filling the mode.
+    if (typeof m.botFill === "number") this.botOverride = m.botFill < 0 ? null : clampInt(m.botFill, 0, MAX_PLAYERS - 1, 0);
     // ffa → tdm deals humans onto alternating teams; tdm → ffa hands out identity colours.
     if (mode !== s.mode) this.world.setMode(mode, this.ffaColors(this.world.players.size));
     this.publishMeta();
@@ -535,6 +537,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     s.hostId = this.hostId;
     if (this.lobbyRoom) {
       s.botFill = w.settings.botCount;
+      s.botsOff = this.botOverride === 0;
       s.botDifficulty = w.settings.botDifficulty;
     }
     for (const p of w.players.values()) {

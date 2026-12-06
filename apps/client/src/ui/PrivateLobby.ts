@@ -9,6 +9,8 @@ export interface PrivateLobbyView {
   hostId: string;
   members: { id: string; name: string; color: number; ready: boolean }[];
   mode: MatchMode;
+  /** The host turned the bots off: only the people in the group play. */
+  noBots: boolean;
   mapId: string;
   /** Seconds, 0 = none. */
   timeLimit: number;
@@ -31,6 +33,7 @@ export interface PrivateLobbyActions {
   pickMap(id: string): void;
   pickMode(mode: MatchMode): void;
   pickTime(seconds: number): void;
+  pickBots(off: boolean): void;
   invite(id: string): void;
   /** Leave this group and join another by its code. */
   joinCode(code: string): void;
@@ -126,6 +129,10 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
     ),
   );
   const modes = v.modes.map((m) => h("button", { class: `pl-opt${m.id === v.mode ? " on" : ""}`, attrs: { type: "button", disabled: !host }, onclick: () => act.pickMode(m.id) }, m.label));
+  const bots = [
+    { off: false, label: "Auto" },
+    { off: true, label: "None" },
+  ].map((b) => h("button", { class: `pl-opt${b.off === v.noBots ? " on" : ""}`, attrs: { type: "button", disabled: !host, title: b.off ? "Only the players in the group, no bots" : "Bots fill the match up to the mode's size" }, onclick: () => act.pickBots(b.off) }, b.label));
   const times = TIMES.map((t) => h("button", { class: `pl-opt${t.value === v.timeLimit ? " on" : ""}`, attrs: { type: "button", disabled: !host }, onclick: () => act.pickTime(t.value) }, t.label));
 
   const codeInput = h("input", { class: "pl-code", attrs: { type: "text", placeholder: "Group code", spellcheck: "false", "aria-label": "Group code" } });
@@ -153,7 +160,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
           null,
           h("small", null, "Private lobby"),
           h("h1", null, map.name),
-          h("div", { class: "pl-chips" }, h("span", null, MODES[v.mode].name), h("span", null, timeText(v.timeLimit)), h("span", null, `${v.members.length} ${v.members.length === 1 ? "player" : "players"}`)),
+          h("div", { class: "pl-chips" }, h("span", null, MODES[v.mode].name), h("span", null, timeText(v.timeLimit)), v.noBots ? h("span", null, "No bots") : null, h("span", null, `${v.members.length} ${v.members.length === 1 ? "player" : "players"}`)),
         ),
       ),
       h("div", { class: `pl-teams${tdm ? "" : " ffa"}` }, ...teams),
@@ -181,6 +188,8 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
         h("div", { class: "pl-opts" }, ...modes),
         h("h3", null, "Time limit"),
         h("div", { class: "pl-opts" }, ...times),
+        h("h3", null, "Bots"),
+        h("div", { class: "pl-opts" }, ...bots),
       ),
       h(
         "div",
