@@ -219,7 +219,7 @@ export class Viewmodel {
     const firing = this.sinceShot < 0.4;
     this.fireT = damp(this.fireT, firing ? 1 : 0, firing ? 30 : 5, dt);
     const running = s.grounded && !s.sliding && s.reload < 0 && s.speed > 3.5 ? clamp01((s.speed - 3.5) / 3.5) : 0;
-    this.runT = damp(this.runT, running, 9, dt);
+    this.runT = damp(this.runT, running, 5, dt);
     this.slideT = damp(this.slideT, s.sliding ? 1 : 0, 12, dt);
     this.strafeT = damp(this.strafeT, s.strafe, 5, dt);
     this.speedS = damp(this.speedS, s.speed, 8, dt);
@@ -232,10 +232,10 @@ export class Viewmodel {
     if (s.grounded && !s.sliding) this.bobPhase += dt * this.speedS * 1.3;
     this.moveT = damp(this.moveT, s.grounded && !s.sliding ? clamp01(this.speedS / 6.6) : 0, 6, dt);
     const bobAmp = this.moveT * (1 - 0.93 * ads) * (viewBob ? 1 : 0.35);
-    const sway1 = Math.sin(this.bobPhase);
-    const bx = sway1 * 0.024 * bobAmp;
+    // No side-to-side swing, roll or yaw with the steps: at a wide FOV it read as the gun shaking left and right.
+    const bx = 0;
     // A smooth dip twice per cycle (|cos| had a sharp corner on every step: that was the jerk).
-    const by = -(0.5 + 0.5 * Math.cos(2 * this.bobPhase)) * 0.014 * bobAmp;
+    const by = -(0.5 + 0.5 * Math.cos(2 * this.bobPhase)) * 0.006 * bobAmp;
     // In the air the gun floats up on the way down and sinks on the way up (the landing spring follows).
     this.airT = damp(this.airT, s.grounded ? 0 : 1, s.grounded ? 18 : 7, dt);
     const air = this.airT * (1 - ads);
@@ -325,14 +325,14 @@ export class Viewmodel {
     const py = hipY + ((fp ? fp.adsOffset.y : -m.sightY) - hipY) * ads;
     const pz = hipZ + ((fp ? fp.adsOffset.z : m.adsZ) - hipZ) * ads;
     this.rig.position.set(
-      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02 - run * 0.025 - slide * 0.07 - tilt * 0.022,
+      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02 - run * 0.025 - slide * 0.07 - tilt * 0.008,
       py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.08 + thumb * 0.012 - run * 0.025 - slide * 0.055 + air * 0.028,
       pz + this.kickZ + sprint * 0.03 - thumb * 0.01 + run * 0.015 + slide * 0.02,
     );
     this.rig.rotation.set(
-      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 1.2 + this.landY * 0.16 + thumb * 0.05 - run * 0.07 + slide * 0.08 + air * 0.07 + by * 1.0,
-      -this.sway.x * 1.4 + sprint * 0.6 + reloadT * 0.1 + run * 0.14 + slide * 0.16 + sway1 * 0.035 * bobAmp,
-      this.sway.x * 1.8 + sprint * 0.3 + reloadT * 0.55 + sway1 * 0.06 * bobAmp + run * 0.12 + slide * 0.55 - tilt * 0.11,
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 1.2 + this.landY * 0.16 + thumb * 0.05 - run * 0.03 + slide * 0.08 + air * 0.07 + by * 0.5,
+      -this.sway.x * 1.4 + sprint * 0.6 + reloadT * 0.1 + slide * 0.16,
+      this.sway.x * 1.8 + sprint * 0.3 + reloadT * 0.55 + slide * 0.55 - tilt * 0.03,
     );
 
     // Animated parts.
