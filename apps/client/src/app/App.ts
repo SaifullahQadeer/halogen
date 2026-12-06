@@ -74,6 +74,8 @@ export class App {
     const pct = h("div", { class: "pct" }, "0%");
     const loading = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "bar" }, bar), pct, step);
     this.ui.append(loading);
+    // Join the lobby channel now, not after the 80 MB download: friends see you online while you load.
+    void this.online.connect(this.settings.data.serverUrl);
     const served = servedByGameServer().catch(() => false);
     const show = (p: number) => {
       bar.style.width = `${Math.round(p * 100)}%`;

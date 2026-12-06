@@ -5,7 +5,7 @@ import { defaultServerUrl, lastServerInfo, normalizeServerUrl, type OnlineServic
 import type { Settings } from "../core/Settings";
 import { levelOf, loadCareer } from "../core/Career";
 import { clear, escapeName, h, hex } from "./dom";
-import { displayUrl, inviteLinks } from "./share";
+import { copyText, displayUrl, inviteLinks } from "./share";
 import { privateLobby } from "./PrivateLobby";
 import { brandMark, icon } from "./Icons";
 import { selectWeapon } from "./WeaponSelect";
@@ -534,7 +534,17 @@ export class MainMenu {
           );
         }
       }
-      if (!rows.length) rows.push(h("div", { class: "lb-row empty static" }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, "Nobody else online yet")));
+      if (!rows.length) {
+        rows.push(h("div", { class: "lb-row empty static" }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, "Nobody else online yet")));
+        // Friends who open the link show up here (once their game has loaded), or join a private group by its link.
+        const share = h("button", { class: "lb-row empty", attrs: { type: "button", title: "Send this link to a friend: they appear in your lobby when it opens" } }, h("span", { class: "lb-plus" }, icon("plus")), h("span", { class: "lb-invite" }, "Copy game link"));
+        share.addEventListener("click", async () => {
+          const ok = await copyText(location.origin + location.pathname);
+          const label = share.querySelector(".lb-invite")!;
+          label.textContent = ok ? "Link copied: send it to a friend" : "Copy failed";
+        });
+        rows.push(share);
+      }
     } else {
       for (let i = 0; i < 3; i++) {
         rows.push(

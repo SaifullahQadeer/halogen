@@ -136,7 +136,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
   codeInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") joinCode();
   });
-  const invites = v.invitable.slice(0, 3).map((p) => h("button", { class: "pl-invite", attrs: { type: "button", disabled: p.sent }, onclick: () => act.invite(p.id) }, h("span", null, p.name), h("i", null, p.sent ? "Invited" : "Invite")));
+  const invites = v.invitable.slice(0, 6).map((p) => h("button", { class: "pl-invite", attrs: { type: "button", disabled: p.sent }, onclick: () => act.invite(p.id) }, h("span", null, p.name), h("i", null, p.sent ? "Invited" : "Invite")));
 
   return h(
     "section",
@@ -186,7 +186,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
         "div",
         { class: "pl-card" },
         h("h2", null, "Invite"),
-        ...invites,
+        ...(invites.length ? invites : [h("p", { class: "pl-hint" }, "No one is in the menu yet. Players show up here once the game has loaded for them: or send them the link with Copy Link.")]),
         h("div", { class: "pl-join" }, codeInput, h("button", { attrs: { type: "button", disabled: v.busy }, onclick: joinCode }, "Join")),
       ),
         ]

@@ -130,6 +130,8 @@ export class OnlineService {
   private nameTimer: ReturnType<typeof setTimeout> | null = null;
 
   private inviteListeners = new Set<(i: GroupInvite) => void>();
+  /** Invites that arrived while the game was still loading (nobody listening yet). */
+  private pendingInvites: GroupInvite[] = [];
   /** Arena id of the private group we host / sit in (sent as presence "status"). */
   private group: string | null = null;
 
@@ -216,7 +218,9 @@ export class OnlineService {
       });
       lobby.onMessage("invite", (i: GroupInvite) => {
         if (!i || typeof i.roomId !== "string" || typeof i.fromName !== "string") return;
-        for (const l of this.inviteListeners) l({ fromId: String(i.fromId ?? ""), fromName: i.fromName.slice(0, 16), roomId: i.roomId });
+        const invite = { fromId: String(i.fromId ?? ""), fromName: i.fromName.slice(0, 16), roomId: i.roomId };
+        if (!this.inviteListeners.size) this.pendingInvites = [...this.pendingInvites.slice(-2), invite];
+        for (const l of this.inviteListeners) l(invite);
       });
       lobby.onLeave(() => {
         if (this.lobby === lobby) {
@@ -270,6 +274,9 @@ export class OnlineService {
   /** Invites from group hosts (lobby channel). Returns an unsubscribe function. */
   onInvite(l: (i: GroupInvite) => void) {
     this.inviteListeners.add(l);
+    const waiting = this.pendingInvites;
+    this.pendingInvites = [];
+    for (const i of waiting) l(i);
     return () => this.inviteListeners.delete(l);
   }
 
