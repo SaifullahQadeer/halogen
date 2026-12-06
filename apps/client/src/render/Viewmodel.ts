@@ -77,6 +77,9 @@ export class Viewmodel {
   private flashTime = 0;
   private bobPhase = 0;
   private sway = new THREE.Vector2();
+  /** Low-passed inputs: raw speed, strafe and mouse deltas jitter from frame to frame (and from net corrections). */
+  private speedS = 0;
+  private mouseV = new THREE.Vector2();
   private sprintT = 0;
   private runT = 0;
   private slideT = 0;
@@ -218,27 +221,33 @@ export class Viewmodel {
     const running = s.grounded && !s.sliding && s.reload < 0 && s.speed > 3.5 ? clamp01((s.speed - 3.5) / 3.5) : 0;
     this.runT = damp(this.runT, running, 9, dt);
     this.slideT = damp(this.slideT, s.sliding ? 1 : 0, 12, dt);
-    this.strafeT = damp(this.strafeT, s.strafe, 8, dt);
+    this.strafeT = damp(this.strafeT, s.strafe, 5, dt);
+    this.speedS = damp(this.speedS, s.speed, 8, dt);
     const run = this.runT * (1 - ads) * (1 - this.fireT);
     const slide = this.slideT * (1 - ads);
     const tilt = this.strafeT * (1 - ads);
 
     // Movement bob (arcade-shooter style): a clear side-to-side swing with a dip on every step, the gun
     // rolling and yawing with it. Nearly still while aiming.
-    if (s.grounded && !s.sliding) this.bobPhase += dt * s.speed * 1.3;
-    this.moveT = damp(this.moveT, s.grounded && !s.sliding ? clamp01(s.speed / 6.6) : 0, 10, dt);
+    if (s.grounded && !s.sliding) this.bobPhase += dt * this.speedS * 1.3;
+    this.moveT = damp(this.moveT, s.grounded && !s.sliding ? clamp01(this.speedS / 6.6) : 0, 6, dt);
     const bobAmp = this.moveT * (1 - 0.93 * ads) * (viewBob ? 1 : 0.35);
     const sway1 = Math.sin(this.bobPhase);
     const bx = sway1 * 0.024 * bobAmp;
-    const by = -Math.abs(Math.cos(this.bobPhase)) * 0.018 * bobAmp;
+    // A smooth dip twice per cycle (|cos| had a sharp corner on every step: that was the jerk).
+    const by = -(0.5 + 0.5 * Math.cos(2 * this.bobPhase)) * 0.014 * bobAmp;
     // In the air the gun floats up on the way down and sinks on the way up (the landing spring follows).
     this.airT = damp(this.airT, s.grounded ? 0 : 1, s.grounded ? 18 : 7, dt);
     const air = this.airT * (1 - ads);
 
     // Mouse sway (lags behind the view).
     const swayScale = 1 - 0.92 * ads;
-    this.sway.x = damp(this.sway.x, THREE.MathUtils.clamp(-mouseDX * 0.0004, -0.055, 0.055) * swayScale, 9, dt);
-    this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp(mouseDY * 0.00035, -0.045, 0.045) * swayScale, 9, dt);
+    // Mouse as a speed (px/s, so it does not depend on the frame rate), smoothed twice before it moves the gun.
+    const md = Math.max(dt, 1 / 240);
+    this.mouseV.x = damp(this.mouseV.x, mouseDX / md, 14, dt);
+    this.mouseV.y = damp(this.mouseV.y, mouseDY / md, 14, dt);
+    this.sway.x = damp(this.sway.x, THREE.MathUtils.clamp((-this.mouseV.x * 0.0004) / 60, -0.04, 0.04) * swayScale, 6, dt);
+    this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp((this.mouseV.y * 0.00035) / 60, -0.03, 0.03) * swayScale, 6, dt);
     const breathe = Math.sin(this.time * 1.7) * 0.0022 * (1 - ads);
 
     // Springs: recoil + landing. Integrated in fixed 1/240 s substeps: one big
@@ -321,9 +330,9 @@ export class Viewmodel {
       pz + this.kickZ + sprint * 0.03 - thumb * 0.01 + run * 0.015 + slide * 0.02,
     );
     this.rig.rotation.set(
-      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.16 + thumb * 0.05 - run * 0.07 + slide * 0.08 + air * 0.07 + by * 1.5,
-      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1 + run * 0.14 + slide * 0.16 + sway1 * 0.035 * bobAmp,
-      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + sway1 * 0.06 * bobAmp + run * 0.12 + slide * 0.55 - tilt * 0.11,
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 1.2 + this.landY * 0.16 + thumb * 0.05 - run * 0.07 + slide * 0.08 + air * 0.07 + by * 1.0,
+      -this.sway.x * 1.4 + sprint * 0.6 + reloadT * 0.1 + run * 0.14 + slide * 0.16 + sway1 * 0.035 * bobAmp,
+      this.sway.x * 1.8 + sprint * 0.3 + reloadT * 0.55 + sway1 * 0.06 * bobAmp + run * 0.12 + slide * 0.55 - tilt * 0.11,
     );
 
     // Animated parts.
