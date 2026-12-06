@@ -1,4 +1,4 @@
-import { TEAM_COLORS, TEAM_NAMES, teamIndex, type PlayerSnapshot, type WorldSnapshot } from "@halogen/shared";
+import { TEAM_COLORS, TEAM_NAMES, teamIndex, type PlayerSnapshot, type WorldSnapshot, isTeamMode, MODES } from "@halogen/shared";
 import { h, hex } from "./dom";
 
 export const rankPlayers = (players: PlayerSnapshot[]) =>
@@ -55,7 +55,7 @@ const TEAM_ORDER = [1, 0] as const;
 export const scoreTables = (snap: WorldSnapshot, localId: string) => {
   // Players still on the team-pick screen (pending) aren't in the match yet.
   const inMatch = snap.players.filter((p) => !p.pending);
-  if (snap.mode !== "tdm") return scoreTable(inMatch, localId);
+  if (!isTeamMode(snap.mode)) return scoreTable(inMatch, localId);
   const myTeam = teamIndex(snap.players.find((p) => p.id === localId)?.color ?? -1);
   return h(
     "div",
@@ -101,7 +101,7 @@ export class Scoreboard {
     if (now - this.lastBuild < 250) return;
     this.lastBuild = now;
     // The snapshot's mode is the server's (the online prediction world always runs FFA).
-    this.title.textContent = `${snap.mode === "tdm" ? "Team deathmatch" : "Free-for-all"} · ${this.mapName}`;
+    this.title.textContent = `${MODES[snap.mode].name} · ${this.mapName}`;
     this.sub.textContent = `First to ${snap.killLimit}`;
     this.body.replaceChildren(scoreTables(snap, localId));
   }

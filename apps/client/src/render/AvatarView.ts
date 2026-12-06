@@ -38,7 +38,7 @@ const BONES = [
   "root", "hips", "spine", "chest", "neck", "head",
   "upperArmL", "foreArmL", "handL", "upperArmR", "foreArmR", "handR",
   "thighL", "shinL", "footL", "thighR", "shinR", "footR",
-  "gun", "gun_vanta", "gun_breaker", "gun_lance", "gun_sting", "gun_ravager", "gun_hornet", "gun_mp40",
+  "gun", "gun_vanta", "gun_breaker", "gun_lance", "gun_hornet", "gun_mp40",
 ] as const;
 type BoneName = (typeof BONES)[number];
 const BI = Object.fromEntries(BONES.map((b, i) => [b, i])) as Record<BoneName, number>;
@@ -67,8 +67,6 @@ const JOINT: Record<BoneName, V3> = {
   gun_vanta: [0.02, 1.36, -0.26],
   gun_breaker: [0.02, 1.36, -0.26],
   gun_lance: [0.02, 1.36, -0.26],
-  gun_sting: [0.02, 1.36, -0.26],
-  gun_ravager: [0.02, 1.36, -0.26],
   gun_hornet: [0.02, 1.36, -0.26],
   gun_mp40: [0.02, 1.36, -0.26],
 };
@@ -78,7 +76,7 @@ const PARENT: Partial<Record<BoneName, BoneName>> = {
   upperArmR: "chest", foreArmR: "upperArmR", handR: "foreArmR",
   thighL: "hips", shinL: "thighL", footL: "shinL",
   thighR: "hips", shinR: "thighR", footR: "shinR",
-  gun: "chest", gun_vanta: "gun", gun_breaker: "gun", gun_lance: "gun", gun_sting: "gun", gun_ravager: "gun", gun_hornet: "gun", gun_mp40: "gun",
+  gun: "chest", gun_vanta: "gun", gun_breaker: "gun", gun_lance: "gun", gun_hornet: "gun", gun_mp40: "gun",
 };
 const UPPER_ARM = 0.3;
 /** Forearm + hand: the IK places the palm, not the wrist, on the grip. */
@@ -421,8 +419,6 @@ export class AvatarView {
     this.root.rotation.y = yaw;
     const B = this.bones;
     const w = WEAPONS[p.weapon];
-    const isPistol = p.weapon === "sting";
-
     if (!p.alive) {
       this.dieUpdate(dt);
       return;
@@ -489,13 +485,13 @@ export class AvatarView {
     const breathe = Math.sin(this.time * 1.6) * 0.012;
     const spineLean = c * 0.3 + this.sprint * 0.18 - this.lean * 0.55;
     // Bladed shooting stance: support shoulder rotated forward (relaxes when sprinting).
-    const blade = (isPistol ? -0.12 : -0.34) * (1 - this.sprint * 0.7);
+    const blade = -0.34 * (1 - this.sprint * 0.7);
     B.spine.rotation.set(spineLean * 0.5 + pitch * 0.18, blade * 0.45 - Math.sin(this.phase) * 0.1 * amp * (1 - c), 0);
     B.chest.rotation.set(spineLean * 0.5 + pitch * 0.2 + breathe, blade * 0.55, 0);
     B.neck.rotation.set(pitch * 0.15 - spineLean * 0.4, 0, 0);
     B.head.rotation.set(pitch * 0.2 - spineLean * 0.3 + this.ads * 0.12, 0, this.ads * 0.12);
 
-    // Weapon hold: ready / ADS (shouldered at the eye) / sprint low-ready / pistol extended.
+    // Weapon hold: ready / ADS (shouldered at the eye) / sprint low-ready.
     this.recoil = Math.max(0, this.recoil - dt * 9);
     const reloading = p.reload >= 0;
     if (reloading && this.reloadStart < 0) this.reloadStart = this.time;
@@ -503,11 +499,10 @@ export class AvatarView {
     const rp = reloading ? Math.min(1, (this.time - this.reloadStart) / w.reloadTime) : 0;
     const rdip = reloading ? Math.sin(Math.PI * Math.min(1, rp * 1.1)) : 0;
     const g = B.gun;
-    // Chest-local hold: rifles in the right shoulder pocket, pistol pushed out in a two-hand grip.
-    // Eased, so a weapon swap carries the gun between the two holds.
-    this.hold.x = damp(this.hold.x, isPistol ? 0.03 : 0.09, 10, dt);
-    this.hold.y = damp(this.hold.y, isPistol ? 0.14 : 0.05, 10, dt);
-    this.hold.z = damp(this.hold.z, isPistol ? -0.5 : -0.38, 10, dt);
+    // Chest-local hold: the gun in the right shoulder pocket.
+    this.hold.x = damp(this.hold.x, 0.09, 10, dt);
+    this.hold.y = damp(this.hold.y, 0.05, 10, dt);
+    this.hold.z = damp(this.hold.z, -0.38, 10, dt);
     // Drawing a weapon: it comes up from low ready.
     this.lower = damp(this.lower, 1 - Math.min(1, Math.max(0, p.draw)), 16, dt);
     const lower = this.lower;
@@ -524,7 +519,7 @@ export class AvatarView {
     const spec = weaponSpec(p.weapon, true);
     const gunBone = B[`gun_${p.weapon}` as BoneName];
     gunBone.localToWorld(this.gripR.copy(spec.gripRight));
-    if (reloading && !isPistol) {
+    if (reloading) {
       // Support hand: handguard → magwell → chest pouch → back.
       const t = rp;
       const mag = _p.set(0, -0.05, -0.1);
@@ -537,7 +532,7 @@ export class AvatarView {
       gunBone.localToWorld(this.gripL.copy(local));
     } else {
       // C-clamp a little behind the handguard tip (realistic reach).
-      gunBone.localToWorld(this.gripL.copy(spec.supportGrip).setZ(isPistol ? spec.supportGrip.z : Math.max(spec.supportGrip.z + 0.1, -0.24)));
+      gunBone.localToWorld(this.gripL.copy(spec.supportGrip).setZ(Math.max(spec.supportGrip.z + 0.1, -0.24)));
     }
     // Ease the hands toward their targets in avatar space (recoil still follows within a frame or two).
     this.root.worldToLocal(this.gripR);

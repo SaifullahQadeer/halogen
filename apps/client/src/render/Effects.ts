@@ -43,6 +43,32 @@ const decalTexture = () => {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  // Sound-pack bullet hole (public/textures/pack): replaces the drawn one once loaded, same material.
+  const img = new Image();
+  img.onload = () => {
+    // The image is a black hole inside a light-grey ragged rim. As in DEADSHOT: a solid black hole and the
+    // rim only as a faint shade on the wall (drawn at full strength the rim read as a bright star).
+    ctx.clearRect(0, 0, s, s);
+    ctx.drawImage(img, 0, 0, s, s);
+    const px = ctx.getImageData(0, 0, s, s);
+    const d = px.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const core = (d[i] + d[i + 1] + d[i + 2]) / 3 < 90;
+      d[i + 3] = Math.round(d[i + 3] * (core ? 1 : 0.2));
+      d[i] = d[i + 1] = d[i + 2] = core ? 8 : 45;
+    }
+    ctx.putImageData(px, 0, 0);
+    t.needsUpdate = true;
+  };
+  img.src = `${import.meta.env.BASE_URL}textures/pack/newhole.webp`;
+  return t;
+};
+
+/** Pack bullet-trail texture (public/textures/pack/looptrail.webp), repeating across the trail. */
+const trailTexture = () => {
+  const t = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/pack/looptrail.webp`);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 };
 
@@ -80,7 +106,7 @@ interface Shell {
 
 const MAX_SPARKS = 500;
 const MAX_PUFFS = 160;
-const MAX_DECALS = 120;
+const MAX_DECALS = 300;
 const MAX_TRACERS = 48;
 const MAX_SHELLS = 48;
 
@@ -161,7 +187,8 @@ export class Effects {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uWidth: { value: 0.016 }, uMaxPx: { value: 1.8 }, uViewH: viewportUniform },
+      // Pack trail texture: rippled vapour lines that fade from the head back (alpha = intensity), scrolled as it flies.
+      uniforms: { uWidth: { value: 0.024 }, uMaxPx: { value: 3.2 }, uViewH: viewportUniform, uTrail: { value: trailTexture() }, uTime: { value: 0 } },
       vertexShader: /* glsl */ `
         attribute vec3 iTail;
         attribute vec3 iHead;
@@ -192,12 +219,17 @@ export class Effects {
           gl_Position = projectionMatrix * p;
         }`,
       fragmentShader: /* glsl */ `
+        uniform sampler2D uTrail;
+        uniform float uTime;
         varying vec2 vUv;
         varying vec4 vCol;
         void main() {
           float across = 1.0 - vUv.y * vUv.y;
           float along = vUv.x * vUv.x; // bright head, fading tail
-          gl_FragColor = vec4(vCol.rgb, across * along * vCol.a);
+          // Texture: u across the trail, v from the head (0) back along it, the ripples drifting with time.
+          float ripple = texture2D(uTrail, vec2(vUv.y * 0.5 + 0.5 + uTime * 0.6, (1.0 - vUv.x) * 0.62)).a;
+          float core = across * along;
+          gl_FragColor = vec4(vCol.rgb, (core * 0.55 + ripple * across * 0.9) * along * vCol.a);
         }`,
     });
     this.tracers = new THREE.Mesh(tg, tm);
@@ -210,7 +242,7 @@ export class Effects {
 
     // Decals: instanced quads, tinted per surface via instance colour.
     const dMat = new THREE.MeshBasicMaterial({ map: decalTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-    this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.11, 0.11), dMat, MAX_DECALS);
+    this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.13, 0.13), dMat, MAX_DECALS);
     this.decals.frustumCulled = false;
     this.decals.count = 0;
     this.decals.renderOrder = 1;
@@ -430,13 +462,14 @@ export class Effects {
     s.ground = ground;
     s.life = 3.5;
     s.bounced = 0;
-    s.scale = weapon === "breaker" || weapon === "ravager" ? 2.1 : weapon === "lance" ? 1.5 : weapon === "sting" || weapon === "hornet" || weapon === "mp40" ? 0.75 : 1;
+    s.scale = weapon === "breaker" ? 2.1 : weapon === "lance" ? 1.5 : weapon === "hornet" || weapon === "mp40" ? 0.75 : 1;
     this.shells.count = Math.min(MAX_SHELLS, this.shells.count + 1);
   }
 
   // ── Update ───────────────────────────────────────────────────────────
   update(dt: number) {
     // Tracers: a short glowing streak travelling at (game) bullet speed.
+    (this.tracers.material as THREE.ShaderMaterial).uniforms.uTime.value += dt;
     let tc = 0;
     const ta = this.tracerTail.array as Float32Array,
       ha = this.tracerHead.array as Float32Array,
@@ -500,6 +533,7 @@ export class Effects {
     }
     this.sparks.count = sc;
     if (sc) this.sparks.commit(sc);
+
 
     // Puffs, smoke, debris (normal blending, grow + fade).
     let pc = 0;

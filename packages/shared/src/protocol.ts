@@ -1,5 +1,6 @@
 import type { Vec3 } from "./math";
-import type { Loadout, WeaponId, WeaponSlot, FireMode } from "./weapons";
+import type { Loadout, WeaponId, FireMode } from "./weapons";
+import { MODES, type MatchMode } from "./modes";
 
 /** Button bitmask carried by every input command. */
 export const Btn = {
@@ -29,8 +30,6 @@ export interface InputCommand {
   yaw: number;
   pitch: number;
   buttons: number;
-  /** Requested active weapon slot. */
-  slot: WeaponSlot;
   /**
    * Server tick (may be fractional) at which the client was rendering remote
    * players when this command was issued — the server rewinds hitboxes to it.
@@ -38,20 +37,19 @@ export interface InputCommand {
   viewTick?: number;
 }
 
-export const emptyInput = (seq = 0, yaw = 0, pitch = 0, slot: WeaponSlot = 0): InputCommand => ({
+export const emptyInput = (seq = 0, yaw = 0, pitch = 0): InputCommand => ({
   seq,
   moveX: 0,
   moveZ: 0,
   yaw,
   pitch,
   buttons: 0,
-  slot,
 });
 
 export type BotDifficulty = "easy" | "normal" | "hard";
 
-/** "tdm": red vs blue, no friendly fire, team kill total wins. "ffa": everyone for themselves. */
-export type MatchMode = "ffa" | "tdm";
+/** Bots that join to bring a match up to its mode's size: none once enough humans are in. */
+export const botsToFill = (mode: MatchMode, humans: number): number => Math.max(0, MODES[mode].size - humans);
 
 export interface MatchSettings {
   mode: MatchMode;
@@ -65,7 +63,7 @@ export interface MatchSettings {
 
 export const DEFAULT_MATCH: MatchSettings = {
   mode: "tdm",
-  mapId: "kiln",
+  mapId: "arena",
   killLimit: 25,
   timeLimit: 8 * 60,
   botCount: 5,
@@ -104,10 +102,9 @@ export interface PlayerSnapshot {
   /** Seconds until respawn (0 when alive). */
   respawnIn: number;
   protectedFor: number;
-  slot: WeaponSlot;
   weapon: WeaponId;
   loadout: Loadout;
-  ammo: [number, number];
+  ammo: number;
   /** Fire mode of the held weapon. */
   fireMode: FireMode;
   /** 0..1 progress, or -1 when not reloading. */
@@ -124,12 +121,33 @@ export interface PlayerSnapshot {
   assists: number;
   score: number;
   streak: number;
+  /** Objective points: confirmed tags, flag captures. */
+  points: number;
   shotsFired: number;
   shotsHit: number;
   headshots: number;
   lastInputSeq: number;
   /** Round-trip latency in ms (online only; undefined for bots / offline). */
   ping?: number;
+}
+
+/** A tag, a control point or a flag in the world (modes with objectives). */
+export interface ObjectiveSnapshot {
+  id: number;
+  kind: "tag" | "point" | "flag";
+  x: number;
+  y: number;
+  z: number;
+  /** Tag: team of the player it came from (-1 in free-for-all). Point: the team it leans to (-1 neutral). Flag: the team it belongs to. */
+  team: number;
+  /** Point: 0..1 how far it is taken by that team. Tag: 0..1 of its time left. */
+  progress: number;
+  /** Point: fully held by `team`. Flag: it is lying away from its base. */
+  held: boolean;
+  /** Flag: id of the player carrying it ("" = nobody). */
+  carrier: string;
+  /** Point: its letter. */
+  label: string;
 }
 
 export interface WorldSnapshot {
@@ -140,9 +158,11 @@ export interface WorldSnapshot {
   killLimit: number;
   winnerId: string | null;
   mode: MatchMode;
-  /** Team kill totals [red, blue] (team modes). */
+  /** Team totals [red, blue] (team modes): kills, confirm points, held-point score or captures. */
   teamScores: [number, number];
   players: PlayerSnapshot[];
+  /** Tags, control points and flags of the current mode. */
+  objectives: ObjectiveSnapshot[];
   /** Online intermission countdown (seconds) while phase is "ended". */
   nextMatchIn?: number;
   /** Online lobby rooms: session id of the host (creator; passes to the next human if they leave). */
@@ -154,6 +174,8 @@ export interface WorldSnapshot {
 /** Match settings the host edits in the pre-match lobby (C→S Msg.LobbySettings, partial). */
 export interface LobbySettings {
   mode: MatchMode;
+  /** Host only, while the group waits: the map the match will be played on. */
+  mapId?: string;
   /** Bots added at start to fill the arena (balanced across teams). */
   botFill: number;
   botDifficulty: BotDifficulty;
@@ -188,6 +210,8 @@ export type GameEvent =
   | { type: "jump"; player: string }
   | { type: "land"; player: string; speed: number }
   | { type: "slide"; player: string }
+  /** Something happened at an objective: a tag confirmed or denied, a point taken, a flag taken / dropped / returned / captured. */
+  | { type: "objective"; action: "confirm" | "deny" | "capture" | "taken" | "dropped" | "returned" | "captured"; player: string; team: number }
   | { type: "match"; phase: MatchPhase; winnerId: string | null }
   | { type: "joined"; player: string; name: string }
   | { type: "left"; player: string; name: string };
@@ -251,8 +275,9 @@ export interface CreateRoomOptions {
   /** Map id (see MAPS); unknown ids fall back to the default map. */
   mapId?: string;
   maxHumans: number;
-  botFill: number;
-  botDifficulty: BotDifficulty;
+  /** Pins the bot count (tests); normally bots join by themselves up to the mode's size. */
+  botFill?: number;
+  botDifficulty?: BotDifficulty;
   killLimit: number;
   timeLimit: number;
   /**

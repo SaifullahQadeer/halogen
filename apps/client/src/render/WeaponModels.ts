@@ -184,73 +184,10 @@ const marksman = (low = false): WeaponSpec => {
   return { kit: k, muzzle: V(0, 0.058, -0.82), sightY: 0.112, adsZ: -0.26, gripRight: V(0, -0.065, 0.045), supportGrip: V(0, -0.012, -0.3), ejectPort: V(0.025, 0.065, -0.02), gripAngle: 0.38 };
 };
 
-const pistol = (low = false): WeaponSpec => {
-  const k = new Kit(low);
-  const D = SURF.darkSteel,
-    P = SURF.polymer;
-  // Slide (animated) with serrations, port and sights.
-  k.profile([[-0.035, 0.013], [0.14, 0.013], [0.15, 0.021], [0.15, 0.04], [0.132, 0.047], [-0.03, 0.047], [-0.035, 0.04]], 0.028, D, [0, 0, 0], "slide");
-  for (const sx of [-1, 1]) k.slots(7, 0.03, 0.005, 0.002, 0.026, 0.0022, SURF.rubber, sx * 0.0142, 0.031, "slide");
-  k.box(0.012, 0.004, 0.034, SURF.rubber, [0.005, 0.047, -0.03], [0, 0, 0], "slide", 0);
-  k.box(0.004, 0.006, 0.006, D, [0, 0.05, -0.138], [0, 0, 0], "slide", 0.001);
-  k.box(0.018, 0.007, 0.007, D, [0, 0.05, 0.026], [0, 0, 0], "slide", 0.001);
-  const crown = new THREE.CylinderGeometry(0.0058, 0.0058, 0.006, 12);
-  crown.rotateX(Math.PI / 2);
-  k.add(crown, SURF.rubber, [0, 0.03, -0.152], [0, 0, 0], "slide");
-  // Polymer frame with integral trigger guard and rail, angled grip, base plate.
-  k.profile([[-0.025, 0.013], [0.14, 0.013], [0.14, -0.002], [0.066, -0.004], [0.06, -0.04], [0.045, -0.046], [0.0, -0.046], [-0.006, -0.01], [-0.025, -0.005]], 0.026, P, [0, 0, 0], "static", [[[0.05, -0.009], [0.05, -0.036], [0.009, -0.036], [0.004, -0.009]]], 0.0012);
-  k.profile([[-0.004, -0.004], [-0.04, -0.004], [-0.076, -0.114], [-0.069, -0.126], [-0.03, -0.126], [-0.006, -0.06]], 0.03, P);
-  k.box(0.032, 0.008, 0.044, P, [0, -0.128, 0.05], [0.33, 0, 0], "static", 0.002);
-  k.box(0.004, 0.018, 0.005, D, [0, -0.02, -0.025], [0.3, 0, 0], "static", 0.001);
-  return { kit: k, muzzle: V(0, 0.03, -0.158), sightY: 0.054, adsZ: -0.3, gripRight: V(0, -0.062, 0.036), supportGrip: V(-0.012, -0.07, 0.03), ejectPort: V(0.018, 0.045, -0.03), gripAngle: 0.33 };
-};
 
-/** Ravager A-8: box-fed semi-auto combat shotgun (AR-style controls, skeleton stock). */
-const combatShotgun = (low = false): WeaponSpec => {
-  const k = new Kit(low);
-  const A = SURF.anodized,
-    P = SURF.polymer,
-    S = SURF.steel,
-    D = SURF.darkSteel;
-  // Tall receiver and lower.
-  k.profile([[-0.11, 0.0], [0.16, 0.0], [0.16, 0.07], [0.14, 0.078], [-0.085, 0.078], [-0.11, 0.064]], 0.042, A);
-  k.profile([[0.046, -0.006], [0.046, -0.044], [0.0, -0.05], [-0.028, -0.042], [-0.03, -0.006]], 0.012, A, [0, 0, 0], "static", [[[0.039, -0.012], [0.039, -0.038], [0.0, -0.043], [-0.022, -0.037], [-0.023, -0.012]]], 0.001);
-  k.box(0.005, 0.022, 0.006, D, [0, -0.022, -0.012], [0.35, 0, 0], "static", 0.001);
-  // Pistol grip.
-  k.profile([[-0.004, -0.002], [-0.036, -0.002], [-0.078, -0.106], [-0.07, -0.12], [-0.036, -0.12], [-0.012, -0.06]], 0.032, P);
-  // Skeleton folding stock: hinge, two struts, butt plate.
-  k.box(0.03, 0.05, 0.03, A, [0, 0.036, 0.17], [0, 0, 0], "static", 0.004);
-  k.tube(0.0065, 0.2, D, [0, 0.058, 0.27]);
-  k.tube(0.0065, 0.2, D, [0, 0.012, 0.27]);
-  k.box(0.044, 0.13, 0.016, SURF.rubber, [0, 0.03, 0.374], [0, 0, 0], "static", 0.004);
-  // Vented polymer handguard over a heavy barrel; muzzle brake with ports.
-  k.box(0.05, 0.05, 0.26, P, [0, 0.042, -0.27], [0, 0, 0], "static", 0.008);
-  for (const sx of [-1, 1]) k.slots(5, -0.18, 0.04, 0.003, 0.016, 0.022, D, sx * 0.0252, 0.042);
-  k.tube(0.0125, 0.2, S, [0, 0.05, -0.49]);
-  k.tube(0.017, 0.07, D, [0, 0.05, -0.62]);
-  for (let i = 0; i < 3; i++) for (const sx of [-1, 1]) k.box(0.002, 0.008, 0.012, SURF.rubber, [sx * 0.017, 0.05, -0.6 - i * 0.02], [0, 0, 0], "static", 0);
-  // Full-length top rail with cross slots, front sight post.
-  k.box(0.022, 0.008, 0.5, A, [0, 0.082, -0.14], [0, 0, 0], "static", 0.001);
-  k.slots(30, 0.09, 0.016, 0.024, 0.004, 0.005, D, 0, 0.085);
-  k.box(0.012, 0.022, 0.014, A, [0, 0.095, -0.36], [0, 0, 0], "static", 0.002);
-  // Charging handle (right side), ejection port, bolt release.
-  k.box(0.018, 0.012, 0.03, D, [0.026, 0.05, -0.04], [0, 0, 0], "static", 0.002);
-  k.box(0.002, 0.024, 0.06, D, [0.0215, 0.048, -0.005], [0, 0, 0], "static", 0);
-  k.box(0.004, 0.012, 0.018, D, [-0.0215, 0.026, 0.02], [0, 0, 0], "static", 0.001);
-  // Holographic sight (same optic as the rifle).
-  k.box(0.03, 0.01, 0.07, A, [0, 0.091, -0.05], [0, 0, 0], "static", 0.002);
-  k.box(0.046, 0.022, 0.09, P, [0, 0.107, -0.048], [0, 0, 0], "static", 0.004);
-  for (const sx of [-1, 1]) k.box(0.005, 0.038, 0.05, P, [sx * 0.0205, 0.136, -0.07], [0, 0, 0], "static", 0.0015);
-  k.box(0.046, 0.006, 0.05, P, [0, 0.156, -0.07], [0, 0, 0], "static", 0.002);
-  k.box(0.0028, 0.0028, 0.001, SURF.reticle, [0, 0.133, -0.06], [0, 0, 0], "static", 0);
-  // Straight box magazine (animated) with base plate.
-  k.profile([[0.12, -0.002], [0.124, -0.12], [0.128, -0.152], [0.058, -0.152], [0.054, -0.12], [0.052, -0.002]], 0.038, P, [0, 0, 0], "mag");
-  k.box(0.042, 0.012, 0.076, P, [0, -0.156, -0.091], [0, 0, 0], "mag", 0.003);
-  return { kit: k, muzzle: V(0, 0.05, -0.66), sightY: 0.133, adsZ: -0.18, gripRight: V(0, -0.06, 0.04), supportGrip: V(0, 0.018, -0.27), ejectPort: V(0.022, 0.05, -0.012), gripAngle: 0.38 };
-};
 
 // hornet: the rifle shape until its scanned SMG model is loaded (public/models/gun-hornet.glb).
-const BUILDERS: Record<WeaponId, (low?: boolean) => WeaponSpec> = { vanta: rifle, breaker: shotgun, lance: marksman, sting: pistol, ravager: combatShotgun, hornet: rifle, mp40: rifle };
+const BUILDERS: Record<WeaponId, (low?: boolean) => WeaponSpec> = { vanta: rifle, breaker: shotgun, lance: marksman, hornet: rifle, mp40: rifle };
 
 const specCache = new Map<string, WeaponSpec>();
 export const weaponSpec = (id: WeaponId, low = false): WeaponSpec => {

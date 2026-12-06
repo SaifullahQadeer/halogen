@@ -12,9 +12,6 @@ export type Action =
   | "ads"
   | "reload"
   | "fireMode"
-  | "primary"
-  | "secondary"
-  | "swap"
   | "scoreboard"
   | "view";
 
@@ -31,9 +28,6 @@ export const ACTION_LABELS: Record<Action, string> = {
   ads: "Aim down sights",
   reload: "Reload",
   fireMode: "Fire mode (auto / burst / semi)",
-  primary: "Primary weapon",
-  secondary: "Secondary weapon",
-  swap: "Swap weapon",
   scoreboard: "Scoreboard",
 };
 
@@ -50,9 +44,6 @@ export const DEFAULT_BINDINGS: Record<Action, string> = {
   ads: "Mouse2",
   reload: "KeyR",
   fireMode: "KeyB",
-  primary: "Digit1",
-  secondary: "Digit2",
-  swap: "KeyQ",
   scoreboard: "Tab",
 };
 
@@ -91,6 +82,17 @@ export interface SettingsData {
   padSensitivity: number;
   /** Controller: stick dead zone (fraction of full travel). */
   padDeadzone: number;
+  /** Controller: vertical look speed (1 = default). */
+  padSensitivityY: number;
+  /** Controller: look speed while aiming down sights. */
+  padAdsSensitivity: number;
+  padInvertY: boolean;
+  /** Read controllers at all. */
+  padEnabled: boolean;
+  /** Pointer lock asks for raw (unaccelerated) mouse movement. */
+  rawInput: boolean;
+  /** Anti-aliasing of the quality preset (MSAA on High, FXAA on Balanced). */
+  antiAliasing: boolean;
   /** Paint finish per weapon (FinishId, see render/GunFinish.ts). */
   gunFinish: Record<string, string>;
   crosshair: {
@@ -100,8 +102,14 @@ export interface SettingsData {
     gap: number;
     thickness: number;
     dot: boolean;
+    /** Kept for old saves; the outline shows when outlineThickness > 0. */
     outline: boolean;
     dynamic: boolean;
+    /** 0-255. */
+    alpha: number;
+    outlineThickness: number;
+    /** 0-255. */
+    outlineAlpha: number;
   };
   quality: Quality;
   /** True until the player picks a preset; the app then chooses one from the GPU. */
@@ -126,7 +134,7 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 8,
+  version: 12,
   playerName: "Operator",
   sensitivity: 4.5,
   sensitivityY: 1.0,
@@ -139,16 +147,22 @@ export const DEFAULT_SETTINGS: SettingsData = {
   viewBob: true,
   paintedStyle: true,
   damageNumbers: true,
-  tracers: false,
+  tracers: true,
   showFps: false,
-  thirdPerson: true,
+  thirdPerson: false,
   minimap: true,
   minimapRotate: true,
   aimAssist: 0,
   padSensitivity: 1,
   padDeadzone: 0.15,
-  gunFinish: { vanta: "factory", breaker: "factory", ravager: "factory", lance: "factory", sting: "factory", hornet: "factory", mp40: "factory" },
-  crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: true, outline: true, dynamic: true },
+  padSensitivityY: 1,
+  padAdsSensitivity: 0.7,
+  padInvertY: false,
+  padEnabled: true,
+  rawInput: true,
+  antiAliasing: true,
+  gunFinish: { vanta: "factory", breaker: "factory", lance: "factory", hornet: "factory", mp40: "factory" },
+  crosshair: { style: "cross", color: "#ffffff", size: 7, gap: 5, thickness: 2, dot: true, outline: true, dynamic: true, alpha: 255, outlineThickness: 1, outlineAlpha: 166 },
   quality: "high",
   qualityAuto: true,
   renderScale: 1,
@@ -165,10 +179,8 @@ export const DEFAULT_SETTINGS: SettingsData = {
   serverUrl: "",
   online: {
     roomName: "",
-    mapId: "kiln",
+    mapId: "arena",
     maxHumans: ROOM_LIMITS.defaultHumans,
-    botFill: 3,
-    botDifficulty: "normal",
     killLimit: 25,
     timeLimit: 480,
   },
@@ -223,7 +235,20 @@ export class Settings {
     if (stored && v < 7) this.data.fov = 85;
     // v8: third person is the default camera again; existing players are moved to it once (V still switches).
     if (stored && v < 8) this.data.thirdPerson = true;
-    if (stored && v < 8) this.save();
+    // v9: bullet trails (the pack's trail texture) are on by default; switch them on once for existing players.
+    if (stored && v < 9) this.data.tracers = true;
+    // v10: DEADSHOT-style settings: the crosshair outline became a thickness (0 = off).
+    if (stored && v < 10 && !this.data.crosshair.outline) this.data.crosshair.outlineThickness = 0;
+    if (stored && v < 10) this.save();
+    // v11: first person is the default view; existing players are moved to it once (V still switches).
+    if (stored && v < 11) {
+      this.data.thirdPerson = false;
+      this.save();
+    }
+    // v12: one gun per player: the old primary weapon becomes the gun.
+    const oldGun = (stored as { loadout?: { primary?: unknown } } | null)?.loadout?.primary;
+    if (stored && v < 12 && typeof oldGun === "string" && isValidLoadout({ weapon: oldGun as WeaponId })) this.data.loadout.weapon = oldGun as WeaponId;
+    // A saved gun that no longer exists is replaced.
     if (!isValidLoadout(this.data.loadout)) this.data.loadout = { ...DEFAULT_LOADOUT };
     if (this.data.lobbyGun && !(this.data.lobbyGun in WEAPONS)) this.data.lobbyGun = "";
   }

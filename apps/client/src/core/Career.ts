@@ -1,4 +1,4 @@
-import { teamIndex, type WorldSnapshot } from "@halogen/shared";
+import { teamIndex, type WorldSnapshot, isTeamMode } from "@halogen/shared";
 
 /** Lifetime stats of this browser's player (localStorage only). */
 export interface CareerData {
@@ -47,14 +47,17 @@ export const loadCareer = (): CareerData => {
   }
 };
 
+/** XP per headshot hit (shown in the match as "Headshot +50"). */
+export const HEADSHOT_XP = 50;
+
 /** Add a finished match (call once, at match end). Returns the XP earned. */
 export const recordMatch = (snap: WorldSnapshot, localId: string): number => {
   const me = snap.players.find((p) => p.id === localId);
   if (!me || me.pending) return 0;
-  const team = snap.mode === "tdm" ? teamIndex(me.color) : -1;
+  const team = isTeamMode(snap.mode) ? teamIndex(me.color) : -1;
   const winner = snap.players.find((p) => p.id === snap.winnerId);
   const won = team >= 0 ? !!winner && teamIndex(winner.color) === team : snap.winnerId === localId;
-  const earned = me.kills * 100 + me.headshots * 25 + me.assists * 40 + (won ? 500 : 150);
+  const earned = me.kills * 100 + me.headshots * HEADSHOT_XP + me.assists * 40 + (won ? 500 : 150);
   const c = loadCareer();
   c.matches++;
   if (won) c.wins++;

@@ -88,7 +88,7 @@ watcher.onMessage("+", ([id, data]: [string, { metadata?: RoomMeta }]) => listin
 watcher.onMessage("-", (id: string) => listing.delete(id));
 watcher.onMessage("*", () => undefined);
 
-const loadout = { primary: "vanta" as const, secondary: "sting" as const };
+const loadout = { weapon: "vanta" as const };
 const opened: Room[] = [];
 const open = (r: Room) => {
   r.onMessage("*", () => undefined);

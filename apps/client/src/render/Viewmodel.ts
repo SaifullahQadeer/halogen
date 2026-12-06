@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { WEAPONS, type WeaponId } from "@halogen/shared";
 import { buildWeapon, type WeaponModel } from "./WeaponModels";
 import { buildHands } from "./Hands";
+import { FpRig } from "./FpRig";
 
 export interface ViewmodelState {
   weapon: WeaponId;
@@ -15,6 +16,8 @@ export interface ViewmodelState {
   reload: number;
   draw: number;
   alive: boolean;
+  /** Rounds in the held magazine. */
+  ammo: number;
 }
 
 const damp = (a: number, b: number, rate: number, dt: number) => a + (b - a) * (1 - Math.exp(-rate * dt));
@@ -24,9 +27,7 @@ const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const KICK: Record<WeaponId, { z: number; rot: number }> = {
   vanta: { z: 0.03, rot: 0.045 },
   breaker: { z: 0.09, rot: 0.2 },
-  ravager: { z: 0.06, rot: 0.13 },
   lance: { z: 0.08, rot: 0.16 },
-  sting: { z: 0.035, rot: 0.11 },
   hornet: { z: 0.026, rot: 0.04 },
   mp40: { z: 0.03, rot: 0.05 },
 };
@@ -58,10 +59,12 @@ const flashTexture = () => {
   return t;
 };
 
+
 /** First-person weapon + arms rendered in their own scene/camera. */
 export class Viewmodel {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(54, 1, 0.01, 10);
+  /** A wider view than the world needs keeps the gun and arms from filling the screen. */
+  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.01, 10);
   private readonly rig = new THREE.Group();
   private readonly models = new Map<WeaponId, WeaponModel>();
   private current: WeaponModel | null = null;
@@ -77,6 +80,8 @@ export class Viewmodel {
   private sprintT = 0;
   private runT = 0;
   private slideT = 0;
+  private moveT = 0;
+  private airT = 0;
   private strafeT = 0;
   /** 1 while firing (and shortly after): the run pose gives way to the shouldered gun. */
   private fireT = 0;
@@ -134,6 +139,10 @@ export class Viewmodel {
     this.scene.environmentIntensity = 0.9 * (0.35 + 0.65 * sky);
   }
 
+  /** The animated rig replacing the built model for the Vanta, when loaded. */
+  private animated: FpRig | null = null;
+  private emptyReload = false;
+
   /** Temporarily show every weapon (used to precompile shaders). */
   showAll(show: boolean) {
     for (const [id, m] of this.models) m.root.visible = show || id === this.currentId;
@@ -148,8 +157,21 @@ export class Viewmodel {
     if (id === this.currentId) return;
     if (this.current) this.current.root.visible = false;
     const m = this.models.get(id)!;
-    m.root.visible = true;
-    m.muzzleNode.add(this.flash);
+    if (this.animated) this.animated.root.visible = false;
+    // Every gun is held by the animated arms (the built model is the fallback if they did not load).
+    const rigged = FpRig.m4;
+    if (rigged && !rigged.has(id)) rigged.mount(id, buildWeapon(id));
+    this.animated = rigged && rigged.has(id) ? rigged : null;
+    if (this.animated) {
+      this.animated.show(id);
+      if (this.animated.root.parent !== this.rig) this.rig.add(this.animated.root);
+      this.animated.root.visible = true;
+      m.root.visible = false;
+      this.animated.muzzle.add(this.flash);
+    } else {
+      m.root.visible = true;
+      m.muzzleNode.add(this.flash);
+    }
     this.current = m;
     this.currentId = id;
   }
@@ -164,7 +186,7 @@ export class Viewmodel {
     this.kickRv += k.rot * 30 * (1 - 0.85 * ads);
     this.flashTime = 0.05;
     this.flash.rotation.z = Math.random() * Math.PI;
-    const sc = this.currentId === "breaker" ? 1.6 : this.currentId === "ravager" ? 1.4 : this.currentId === "sting" ? 0.8 : 1.1;
+    const sc = this.currentId === "breaker" ? 1.6 : 1.1;
     this.flash.scale.setScalar(sc * (0.8 + Math.random() * 0.4));
     this.sinceShot = 0;
   }
@@ -201,16 +223,22 @@ export class Viewmodel {
     const slide = this.slideT * (1 - ads);
     const tilt = this.strafeT * (1 - ads);
 
-    // Movement bob.
+    // Movement bob (arcade-shooter style): a clear side-to-side swing with a dip on every step, the gun
+    // rolling and yawing with it. Nearly still while aiming.
     if (s.grounded && !s.sliding) this.bobPhase += dt * s.speed * 1.3;
-    const bobAmp = Math.min(1.4, s.speed / 6) * (1 - 0.95 * ads) * (viewBob ? 1 : 0.35) * (s.grounded ? 1 : 0.2);
-    const bx = Math.sin(this.bobPhase) * 0.011 * bobAmp;
-    const by = -Math.abs(Math.cos(this.bobPhase)) * 0.009 * bobAmp;
+    this.moveT = damp(this.moveT, s.grounded && !s.sliding ? clamp01(s.speed / 6.6) : 0, 10, dt);
+    const bobAmp = this.moveT * (1 - 0.93 * ads) * (viewBob ? 1 : 0.35);
+    const sway1 = Math.sin(this.bobPhase);
+    const bx = sway1 * 0.024 * bobAmp;
+    const by = -Math.abs(Math.cos(this.bobPhase)) * 0.018 * bobAmp;
+    // In the air the gun floats up on the way down and sinks on the way up (the landing spring follows).
+    this.airT = damp(this.airT, s.grounded ? 0 : 1, s.grounded ? 18 : 7, dt);
+    const air = this.airT * (1 - ads);
 
     // Mouse sway (lags behind the view).
     const swayScale = 1 - 0.92 * ads;
-    this.sway.x = damp(this.sway.x, THREE.MathUtils.clamp(-mouseDX * 0.00022, -0.035, 0.035) * swayScale, 10, dt);
-    this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp(mouseDY * 0.00022, -0.035, 0.035) * swayScale, 10, dt);
+    this.sway.x = damp(this.sway.x, THREE.MathUtils.clamp(-mouseDX * 0.0004, -0.055, 0.055) * swayScale, 9, dt);
+    this.sway.y = damp(this.sway.y, THREE.MathUtils.clamp(mouseDY * 0.00035, -0.045, 0.045) * swayScale, 9, dt);
     const breathe = Math.sin(this.time * 1.7) * 0.0022 * (1 - ads);
 
     // Springs: recoil + landing. Integrated in fixed 1/240 s substeps: one big
@@ -268,24 +296,34 @@ export class Viewmodel {
       this.lastShells = -1;
     }
     this.lastReload = r;
-    const drawOff = 1 - easeOut(clamp01(s.draw));
+    // The animated rig brings its own draw and reload motion: none of the procedural dips for it.
+    const fp = this.animated;
+    if (fp) {
+      if (s.reload < 0) this.emptyReload = s.ammo <= 0;
+      fp.update({ draw: s.draw, reload: s.reload, empty: this.emptyReload, sinceShot: this.sinceShot, ads: s.ads, cycle: clamp01(this.sinceShot / Math.max(0.05, def.fireInterval)) });
+      reloadT = 0;
+      thumb = 0;
+    }
+    const drawOff = fp ? 0 : 1 - easeOut(clamp01(s.draw));
     const sprint = this.sprintT * (1 - ads);
 
-    const hipX = 0.16,
-      hipY = -0.175,
-      hipZ = -0.42;
-    const px = hipX + (0 - hipX) * ads;
-    const py = hipY + (-m.sightY - hipY) * ads;
-    const pz = hipZ + (m.adsZ - hipZ) * ads;
+    // The animated rig is authored around the camera: at the hip it is pushed out and down a little so it
+    // takes less of the screen; aiming slides its sight to the centre.
+    const hipX = fp ? 0.035 : 0.16,
+      hipY = fp ? -0.05 : -0.175,
+      hipZ = fp ? -0.17 : -0.42;
+    const px = hipX + ((fp ? fp.adsOffset.x : 0) - hipX) * ads;
+    const py = hipY + ((fp ? fp.adsOffset.y : -m.sightY) - hipY) * ads;
+    const pz = hipZ + ((fp ? fp.adsOffset.z : m.adsZ) - hipZ) * ads;
     this.rig.position.set(
-      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02 - run * 0.025 - slide * 0.03 - tilt * 0.012,
-      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.05 + thumb * 0.012 - run * 0.02 - slide * 0.04,
-      pz + this.kickZ + sprint * 0.03 - thumb * 0.01 + run * 0.015,
+      px + bx + this.sway.x - sprint * 0.06 - reloadT * 0.02 - run * 0.025 - slide * 0.07 - tilt * 0.022,
+      py + by + this.sway.y + breathe - sprint * 0.05 - reloadT * 0.07 - drawOff * 0.3 + this.landY * 0.08 + thumb * 0.012 - run * 0.025 - slide * 0.055 + air * 0.028,
+      pz + this.kickZ + sprint * 0.03 - thumb * 0.01 + run * 0.015 + slide * 0.02,
     );
     this.rig.rotation.set(
-      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.1 + thumb * 0.05 - run * 0.05 + slide * 0.06,
-      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1 + run * 0.12 + slide * 0.1,
-      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + bx * 2 + run * 0.1 + slide * 0.3 - tilt * 0.05,
+      this.kickR - sprint * 0.18 - reloadT * 0.4 - drawOff * 1.0 + this.sway.y * 2 + this.landY * 0.16 + thumb * 0.05 - run * 0.07 + slide * 0.08 + air * 0.07 + by * 1.5,
+      -this.sway.x * 2.2 + sprint * 0.6 + reloadT * 0.1 + run * 0.14 + slide * 0.16 + sway1 * 0.035 * bobAmp,
+      this.sway.x * 3 + sprint * 0.3 + reloadT * 0.55 + sway1 * 0.06 * bobAmp + run * 0.12 + slide * 0.55 - tilt * 0.11,
     );
 
     // Animated parts.
@@ -319,7 +357,7 @@ export class Viewmodel {
     this.flashTime -= dt;
     const flashing = this.flashTime > 0;
     this.flash.visible = flashing;
-    m.muzzleNode.getWorldPosition(this.tmp);
+    (fp ? fp.muzzle : m.muzzleNode).getWorldPosition(this.tmp);
     this.flashLight.position.copy(this.tmp);
     this.flashLight.intensity = flashing ? 2.5 * Math.min(1, this.flashTime / 0.05) : 0;
 
@@ -329,6 +367,7 @@ export class Viewmodel {
 
   /** Muzzle position expressed in view (camera) space. */
   muzzleViewSpace(out: THREE.Vector3): THREE.Vector3 {
+    if (this.animated) return this.animated.muzzle.getWorldPosition(out);
     if (!this.current) return out.set(0.15, -0.1, -0.6);
     this.camera.updateMatrixWorld();
     this.current.muzzleNode.getWorldPosition(out);
@@ -337,6 +376,7 @@ export class Viewmodel {
 
   /** Ejection port position in view space (shell casings). */
   ejectViewSpace(out: THREE.Vector3): THREE.Vector3 {
+    if (this.animated) return this.animated.eject.getWorldPosition(out);
     if (!this.current) return out.set(0.18, -0.12, -0.4);
     this.camera.updateMatrixWorld();
     out.copy(this.current.ejectPort);

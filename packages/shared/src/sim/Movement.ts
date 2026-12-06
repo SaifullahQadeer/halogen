@@ -67,17 +67,25 @@ export function simulateMovement(
   const sprintReq = (held & Btn.Sprint) !== 0 && mz > 0.3 && !crouchHeld && p.ads < 0.3 && !firing;
   p.sprinting = sprintReq && (p.grounded || p.sprinting);
 
-  // Slide: the Slide dash (Shift) from a run, or crouch tapped while sprinting fast.
-  p.slideCooldown = Math.max(0, p.slideCooldown - dt);
+  // Slide (DEADSHOT rules): the Slide key (Shift) dashes the way the movement keys point, on the ground, not
+  // while aiming and not with no direction held; crouch tapped while sprinting fast still slides (bots).
+  // The cooldown only runs on the ground, so after a jump out of a slide it starts on landing.
+  if (p.grounded) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
   let speed = horizontalSpeed(p);
-  const dash = (pressed & Btn.Slide) !== 0 && speed > MOVE.walkSpeed * 0.5;
+  const dash = (pressed & Btn.Slide) !== 0 && wishLen > 1e-4 && p.ads < 0.5;
   const crouchSlide = (pressed & Btn.Crouch) !== 0 && (held & Btn.Sprint) !== 0 && speed > MOVE.walkSpeed * 0.85;
   if (!p.sliding && p.grounded && p.slideCooldown <= 0 && (dash || crouchSlide)) {
     p.sliding = true;
     p.slideTime = MOVE.slideDuration;
-    const boost = Math.max(speed, MOVE.slideSpeed) / (speed || 1);
-    p.vel.x *= boost;
-    p.vel.z *= boost;
+    const v = Math.max(speed, MOVE.slideSpeed);
+    if (dash) {
+      p.vel.x = wishX * v;
+      p.vel.z = wishZ * v;
+    } else {
+      const boost = v / (speed || 1);
+      p.vel.x *= boost;
+      p.vel.z *= boost;
+    }
     p.sprinting = false;
     emit("slide");
   }

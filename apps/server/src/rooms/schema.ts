@@ -32,6 +32,8 @@ export const NetPlayer = schema(
     deaths: t.uint16(),
     assists: t.uint16(),
     score: t.uint32(),
+    /** Objective points (confirmed tags, captures). */
+    points: t.uint16(),
     /** Accuracy percent (0..100). */
     acc: t.uint8(),
     /** Server-measured round trip (ms); 0 for bots. */
@@ -43,6 +45,25 @@ export const NetPlayer = schema(
 );
 export type NetPlayer = SchemaType<typeof NetPlayer>;
 
+/** A tag, control point or flag (ObjectiveSnapshot), positions in cm. */
+export const NetObjective = schema(
+  {
+    /** 0 tag · 1 point · 2 flag */
+    kind: t.uint8(),
+    x: t.int16(),
+    y: t.int16(),
+    z: t.int16(),
+    team: t.int8(),
+    /** 0..255 */
+    progress: t.uint8(),
+    held: t.boolean(),
+    carrier: t.string(),
+    label: t.string(),
+  },
+  "NetObjective",
+);
+export type NetObjective = SchemaType<typeof NetObjective>;
+
 export const ArenaState = schema(
   {
     mapId: t.string(),
@@ -53,6 +74,8 @@ export const ArenaState = schema(
     /** Seconds until the next match starts (during intermission). */
     nextMatchIn: t.float32(),
     killLimit: t.uint16(),
+    /** The mode's real limit (kills, points or captures): what the HUD counts to. */
+    scoreLimit: t.uint16(),
     winnerId: t.string(),
     mode: t.string(),
     scoreA: t.uint16(),
@@ -68,6 +91,7 @@ export const ArenaState = schema(
     /** Lobby rooms: bot skill ("easy" | "normal" | "hard"). */
     botDifficulty: t.string(),
     players: t.map(NetPlayer),
+    objectives: t.map(NetObjective),
   },
   "ArenaState",
 );

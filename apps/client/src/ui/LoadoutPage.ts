@@ -1,4 +1,4 @@
-import { PLAYER, PRIMARY_WEAPONS, SECONDARY_WEAPONS, WEAPONS, type WeaponDef, type WeaponId } from "@halogen/shared";
+import { LOADOUT_WEAPONS, PLAYER, WEAPONS, type WeaponDef, type WeaponId } from "@halogen/shared";
 import type { Settings } from "../core/Settings";
 import { FINISHES } from "../render/GunFinish";
 import { GunLibrary } from "../render/GunAssets";
@@ -44,7 +44,7 @@ const killShots = (w: WeaponDef) => {
 };
 
 /**
- * The Loadout page: guns on the left (big guns, then small guns), the selected gun big in the
+ * The Loadout page: every gun in one list on the left (small guns on top), the selected gun big in the
  * middle (drag to turn it, scroll to zoom), its labelled stats on the right.
  *  - Clicking a gun only shows it. "Equip" puts it in your loadout; "Show in lobby" puts it in
  *    the operator's hands on the home screen (it can differ from what you carry).
@@ -52,14 +52,13 @@ const killShots = (w: WeaponDef) => {
  * `dispose` stops the 3D viewer.
  */
 export const loadoutPage = (settings: Settings) => {
-  let viewing: WeaponId = settings.data.loadout.primary;
+  let viewing: WeaponId = settings.data.loadout.weapon;
   const viewer = new GunViewer();
   /** Finishes picked but not saved yet (preview only). */
   const pending = new Map<WeaponId, string>();
   const saved = (id: WeaponId) => settings.data.gunFinish[id] ?? "factory";
   const shown = (id: WeaponId) => pending.get(id) ?? saved(id);
-  const slotOf = (id: WeaponId): "primary" | "secondary" => (WEAPONS[id].slot === 0 ? "primary" : "secondary");
-  const lobbyGun = () => settings.data.lobbyGun || settings.data.loadout.primary;
+  const lobbyGun = () => settings.data.lobbyGun || settings.data.loadout.weapon;
   const thumbOf = (id: WeaponId, finish: string) => {
     for (const img of document.querySelectorAll<HTMLImageElement>(`img.w-shot[data-weapon="${id}"]`)) void gunThumb(id, finish).then((src) => src && (img.src = src));
   };
@@ -67,28 +66,22 @@ export const loadoutPage = (settings: Settings) => {
   // ── Left: the guns ──
   const rows = new Map<WeaponId, HTMLButtonElement>();
   const list = h("aside", { class: "lp-list" });
-  const group = (title: string, hint: string, ids: WeaponId[]) => {
-    list.append(h("div", { class: "lp-group" }, h("b", null, title), h("small", null, hint)));
-    for (const id of ids) {
-      const w = WEAPONS[id];
-      const img = h("img", { class: "w-shot", attrs: { alt: "", draggable: "false", "data-weapon": id } });
-      void gunThumb(id, saved(id)).then((src) => (src ? (img.src = src) : img.remove()));
-      const row = h(
-        "button",
-        { class: "lp-row", attrs: { type: "button" }, onclick: () => view(id) },
-        h("span", { class: "lp-thumb" }, img),
-        h("span", { class: "lp-name" }, h("b", null, w.name), h("small", null, w.role)),
-        h("span", { class: "lp-tags" }, h("span", { class: "lp-eq" }, "Equipped"), h("span", { class: "lp-lobby" }, "In lobby"), h("span", { class: "lp-unsaved" }, "Unsaved")),
-      );
-      rows.set(id, row);
-      list.append(row);
-    }
-  };
-  group("Big guns", "Primary slot", PRIMARY_WEAPONS);
-  group("Small guns", "Sidearm slot", SECONDARY_WEAPONS);
+  for (const id of LOADOUT_WEAPONS) {
+    const w = WEAPONS[id];
+    const img = h("img", { class: "w-shot", attrs: { alt: "", draggable: "false", "data-weapon": id } });
+    void gunThumb(id, saved(id)).then((src) => (src ? (img.src = src) : img.remove()));
+    const row = h(
+      "button",
+      { class: "lp-row", attrs: { type: "button" }, onclick: () => view(id) },
+      h("span", { class: "lp-thumb" }, img),
+      h("span", { class: "lp-name" }, h("b", null, w.name), h("small", null, w.role)),
+      h("span", { class: "lp-tags" }, h("span", { class: "lp-eq" }, "Equipped"), h("span", { class: "lp-lobby" }, "In lobby"), h("span", { class: "lp-unsaved" }, "Unsaved")),
+    );
+    rows.set(id, row);
+    list.append(row);
+  }
 
-  // ── Centre: the big gun, finish, actions ──
-  const kind = h("span", { class: "lp-kind" });
+  // ── Centre: the selected gun, finish, actions ──
   const title = h("h2", { class: "lp-title" });
   const sub = h("p", { class: "lp-sub" });
   const swatches = h("div", { class: "lp-swatches" });
@@ -112,7 +105,7 @@ export const loadoutPage = (settings: Settings) => {
     b.dataset.id = f.id;
     swatches.append(b);
   }
-  const equipBtn = h("button", { class: "btn", attrs: { type: "button" }, onclick: () => settings.update((d) => (d.loadout = { ...d.loadout, [slotOf(viewing)]: viewing })) });
+  const equipBtn = h("button", { class: "btn", attrs: { type: "button" }, onclick: () => settings.update((d) => (d.loadout = { weapon: viewing })) });
   const lobbyBtn = h("button", { class: "btn", attrs: { type: "button" }, onclick: () => settings.update((d) => (d.lobbyGun = viewing)) });
   const saveBtn = h("button", {
     class: "btn primary",
@@ -142,7 +135,7 @@ export const loadoutPage = (settings: Settings) => {
   const stage = h(
     "section",
     { class: "lp-stage" },
-    h("div", { class: "lp-head" }, kind, title, sub),
+    h("div", { class: "lp-head" }, title, sub),
     viewer.el,
     h("div", { class: "lp-hint" }, "Drag to turn · scroll to zoom · double-click to reset"),
     h("div", { class: "lp-finish" }, h("span", { class: "lp-label" }, "Finish"), swatches),
@@ -160,7 +153,7 @@ export const loadoutPage = (settings: Settings) => {
     const lobby = lobbyGun();
     for (const [rid, r] of rows) {
       r.classList.toggle("on", rid === viewing);
-      r.classList.toggle("equipped", rid === lo.primary || rid === lo.secondary);
+      r.classList.toggle("equipped", rid === lo.weapon);
       r.classList.toggle("inlobby", rid === lobby);
       r.classList.toggle("unsaved", pending.has(rid));
     }
@@ -168,16 +161,15 @@ export const loadoutPage = (settings: Settings) => {
     for (const b of swatches.children) b.classList.toggle("on", (b as HTMLElement).dataset.id === cur);
     const dirty = pending.has(viewing);
     saveBtn.style.display = undoBtn.style.display = dirty ? "" : "none";
-    const isEquipped = lo[slotOf(viewing)] === viewing;
-    equipBtn.textContent = isEquipped ? "Equipped ✓" : WEAPONS[viewing].slot === 0 ? "Equip as big gun" : "Equip as small gun";
+    const isEquipped = lo.weapon === viewing;
+    equipBtn.textContent = isEquipped ? "Equipped ✓" : "Equip";
     equipBtn.toggleAttribute("disabled", isEquipped);
     const isLobby = lobby === viewing;
     lobbyBtn.textContent = isLobby ? "Shown in lobby ✓" : "Show in lobby";
     lobbyBtn.toggleAttribute("disabled", isLobby);
     clear(summary);
     summary.append(
-      h("span", { class: "lp-eq-chip" }, h("small", null, "Big gun"), h("b", null, WEAPONS[lo.primary].name)),
-      h("span", { class: "lp-eq-chip" }, h("small", null, "Small gun"), h("b", null, WEAPONS[lo.secondary].name)),
+      h("span", { class: "lp-eq-chip" }, h("small", null, "Equipped"), h("b", null, WEAPONS[lo.weapon].name)),
       h("span", { class: "lp-eq-chip" }, h("small", null, "In lobby"), h("b", null, WEAPONS[lobby].name)),
     );
   };
@@ -185,7 +177,6 @@ export const loadoutPage = (settings: Settings) => {
   const view = (id: WeaponId) => {
     viewing = id;
     const w = WEAPONS[id];
-    kind.textContent = w.slot === 0 ? "Big gun · primary" : "Small gun · sidearm";
     title.textContent = w.name;
     sub.textContent = w.role;
     viewer.show(id);

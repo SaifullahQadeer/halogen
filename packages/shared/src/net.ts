@@ -30,11 +30,8 @@ export interface SelfState {
   jumpBuffer: number;
   health: number;
   protectedFor: number;
-  slot: 0 | 1;
-  primary: WeaponId;
-  secondary: WeaponId;
-  ammo0: number;
-  ammo1: number;
+  weapon: WeaponId;
+  ammo: number;
   cooldown: number;
   reloadTimer: number;
   drawTimer: number;
@@ -43,8 +40,7 @@ export interface SelfState {
   recoilPitch: number;
   recoilYaw: number;
   shotIndex: number;
-  mode0: number;
-  mode1: number;
+  mode: number;
   burstLeft: number;
   sprayIndex: number;
   sinceShot: number;
@@ -83,11 +79,8 @@ export const packSelf = (p: SimPlayer, ack: number, tick: number): number[] => [
   r4(p.jumpBuffer),
   r4(p.health),
   r4(p.protectedFor),
-  p.slot,
-  WEAPON_IDS.indexOf(p.weapons[0].id),
-  WEAPON_IDS.indexOf(p.weapons[1].id),
-  p.weapons[0].ammo,
-  p.weapons[1].ammo,
+  WEAPON_IDS.indexOf(p.gun.id),
+  p.gun.ammo,
   r4(p.cooldown),
   r4(p.reloadTimer),
   r4(p.drawTimer),
@@ -96,8 +89,7 @@ export const packSelf = (p: SimPlayer, ack: number, tick: number): number[] => [
   r4(p.recoilPitch),
   r4(p.recoilYaw),
   p.shotIndex,
-  p.weapons[0].mode,
-  p.weapons[1].mode,
+  p.gun.mode,
   p.burstLeft,
   p.sprayIndex,
   r4(p.sinceShot),
@@ -110,7 +102,7 @@ export const packSelf = (p: SimPlayer, ack: number, tick: number): number[] => [
 ];
 
 export const unpackSelf = (a: number[]): SelfState | null => {
-  if (!Array.isArray(a) || a.length < 44 || a.some((v) => typeof v !== "number" || !Number.isFinite(v))) return null;
+  if (!Array.isArray(a) || a.length < 40 || a.some((v) => typeof v !== "number" || !Number.isFinite(v))) return null;
   let i = 0;
   const n = () => a[i++];
   const b = () => a[i++] === 1;
@@ -135,11 +127,8 @@ export const unpackSelf = (a: number[]): SelfState | null => {
     jumpBuffer: n(),
     health: n(),
     protectedFor: n(),
-    slot: n() === 1 ? 1 : 0,
-    primary: WEAPON_IDS[n()] ?? "vanta",
-    secondary: WEAPON_IDS[n()] ?? "sting",
-    ammo0: n(),
-    ammo1: n(),
+    weapon: WEAPON_IDS[n()] ?? "vanta",
+    ammo: n(),
     cooldown: n(),
     reloadTimer: n(),
     drawTimer: n(),
@@ -148,8 +137,7 @@ export const unpackSelf = (a: number[]): SelfState | null => {
     recoilPitch: n(),
     recoilYaw: n(),
     shotIndex: n(),
-    mode0: n(),
-    mode1: n(),
+    mode: n(),
     burstLeft: n(),
     sprayIndex: n(),
     sinceShot: n(),
@@ -182,10 +170,8 @@ export const applySelf = (p: SimPlayer, s: SelfState) => {
   p.jumpBuffer = s.jumpBuffer;
   p.health = s.health;
   p.protectedFor = s.protectedFor;
-  if (p.weapons[0].id !== s.primary || p.weapons[1].id !== s.secondary) p.applyLoadout({ primary: s.primary, secondary: s.secondary });
-  p.slot = s.slot;
-  p.weapons[0].ammo = s.ammo0;
-  p.weapons[1].ammo = s.ammo1;
+  if (p.gun.id !== s.weapon) p.applyLoadout({ weapon: s.weapon });
+  p.gun.ammo = s.ammo;
   p.cooldown = s.cooldown;
   p.reloadTimer = s.reloadTimer;
   p.drawTimer = s.drawTimer;
@@ -194,8 +180,7 @@ export const applySelf = (p: SimPlayer, s: SelfState) => {
   p.recoilPitch = s.recoilPitch;
   p.recoilYaw = s.recoilYaw;
   p.shotIndex = s.shotIndex;
-  p.weapons[0].mode = s.mode0;
-  p.weapons[1].mode = s.mode1;
+  p.gun.mode = s.mode;
   p.burstLeft = s.burstLeft;
   p.sprayIndex = s.sprayIndex;
   p.sinceShot = s.sinceShot;

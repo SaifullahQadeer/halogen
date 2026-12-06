@@ -20,6 +20,8 @@ import {
   type LobbySettings,
   type Loadout,
   type MatchMode,
+  type ObjectiveSnapshot,
+  isMode,
   type MatchPhase,
   type MatchSettings,
   type PlayerSnapshot,
@@ -51,6 +53,7 @@ interface Remote {
   deaths: number;
   assists: number;
   score: number;
+  points: number;
   acc: number;
   ping: number;
 }
@@ -70,6 +73,7 @@ interface Meta {
   mode: MatchMode;
   teamScores: [number, number];
   hostId: string;
+  objectives: ObjectiveSnapshot[];
   /** Lobby rooms only (undefined in quick-play rooms). */
   lobby: LobbySettings | undefined;
 }
@@ -95,8 +99,20 @@ interface NetPlayerState {
   deaths: number;
   assists: number;
   score: number;
+  points?: number;
   acc: number;
   ping: number;
+}
+interface NetObjectiveState {
+  kind: number;
+  x: number;
+  y: number;
+  z: number;
+  team: number;
+  progress: number;
+  held: boolean;
+  carrier: string;
+  label: string;
 }
 interface ArenaStateView {
   mapId: string;
@@ -106,6 +122,7 @@ interface ArenaStateView {
   timeLeft: number;
   nextMatchIn: number;
   killLimit: number;
+  scoreLimit?: number;
   winnerId: string;
   mode?: string;
   scoreA?: number;
@@ -116,6 +133,7 @@ interface ArenaStateView {
   botFill?: number;
   botDifficulty?: string;
   players: { forEach(cb: (p: NetPlayerState, id: string) => void): void };
+  objectives?: { forEach(cb: (o: NetObjectiveState, id: string) => void): void };
 }
 
 const MAX_FRAMES = 60;
@@ -260,7 +278,11 @@ export class NetworkSession implements Session {
 
   // ── Incoming state ──────────────────────────────────────────────────
   private readMeta(s: ArenaStateView): Meta {
-    const mode: MatchMode = s.mode === "ffa" ? "ffa" : "tdm";
+    const mode: MatchMode = isMode(s.mode) ? s.mode : "tdm";
+    const objectives: ObjectiveSnapshot[] = [];
+    s.objectives?.forEach((o, id) => {
+      objectives.push({ id: Number(id), kind: o.kind === 0 ? "tag" : o.kind === 1 ? "point" : "flag", x: o.x / Q.pos, y: o.y / Q.pos, z: o.z / Q.pos, team: o.team, progress: o.progress / 255, held: o.held, carrier: o.carrier, label: o.label });
+    });
     // Reuse the previous lobby object while nothing changed (snapshot() hands it out every frame).
     let lobby: LobbySettings | undefined;
     if (s.lobby) {
@@ -277,12 +299,13 @@ export class NetworkSession implements Session {
       phase: s.phase === "ended" ? "ended" : s.phase === "waiting" ? "waiting" : "live",
       timeLeft: s.timeLeft,
       nextMatchIn: s.nextMatchIn,
-      killLimit: s.killLimit,
+      killLimit: s.scoreLimit || s.killLimit,
       winnerId: s.winnerId,
       roomName: s.roomName,
       mode,
       teamScores: [s.scoreA ?? 0, s.scoreB ?? 0],
       hostId: s.hostId ?? "",
+      objectives,
       lobby,
     };
   }
@@ -310,6 +333,7 @@ export class NetworkSession implements Session {
         deaths: p.deaths,
         assists: p.assists,
         score: p.score,
+        points: p.points ?? 0,
         acc: p.acc,
         ping: p.ping,
       });
@@ -575,6 +599,7 @@ export class NetworkSession implements Session {
     local.deaths = mine?.deaths ?? 0;
     local.assists = mine?.assists ?? 0;
     local.score = mine?.score ?? 0;
+    local.points = mine?.points ?? 0;
     local.ping = mine?.ping ?? 0;
     // Picking a team (joined a live match with pickTeam): the prediction world never
     // spawns us (the server's Self state says not alive), so nothing is predicted.
@@ -601,10 +626,9 @@ export class NetworkSession implements Session {
         health: r.health,
         respawnIn: 0,
         protectedFor: r.flags & NET_FLAG.protected ? 1 : 0,
-        slot: 0,
         weapon: r.weapon,
-        loadout: { primary: "vanta", secondary: "sting" },
-        ammo: [0, 0],
+        loadout: { weapon: "vanta" },
+        ammo: 0,
         fireMode: WEAPONS[r.weapon as WeaponId]?.fireModes[0] ?? "semi",
         reload: r.flags & NET_FLAG.reloading ? 0.5 : -1,
         draw: 1,
@@ -617,6 +641,7 @@ export class NetworkSession implements Session {
         deaths: latest.deaths,
         assists: latest.assists,
         score: latest.score,
+        points: latest.points ?? 0,
         streak: 0,
         shotsFired: latest.acc > 0 ? 100 : 0,
         shotsHit: latest.acc,
@@ -637,6 +662,7 @@ export class NetworkSession implements Session {
       players,
       nextMatchIn: this.meta.nextMatchIn,
       hostId: this.meta.hostId || undefined,
+      objectives: this.meta.objectives,
       lobby: this.meta.lobby,
     };
   }

@@ -185,21 +185,23 @@ const paintOver = (img: CanvasImageSource): HTMLCanvasElement => {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(small, 0, 0, S, S);
-  ctx.globalAlpha = 0.5;
+  // Only a hint of the photo's detail over the smooth colour: plain, clean surfaces.
+  ctx.globalAlpha = 0.2;
   ctx.drawImage(img, 0, 0, S, S);
   ctx.globalAlpha = 1;
   const data = ctx.getImageData(0, 0, S, S);
   const d = data.data;
-  const q = (v: number) => Math.max(0, Math.min(255, Math.round(v / 9) * 9));
+  // Clean look: a little brighter and slightly calmer colour, no posterising or extra contrast.
+  const q = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i],
       g = d[i + 1],
       b = d[i + 2];
     const l = 0.299 * r + 0.587 * g + 0.114 * b;
-    const k = 1.08; // contrast about mid grey
-    d[i] = q((l + (r - l) * 1.3 - 128) * k + 132);
-    d[i + 1] = q((l + (g - l) * 1.3 - 128) * k + 132);
-    d[i + 2] = q((l + (b - l) * 1.3 - 128) * k + 132);
+    const s = 0.9; // saturation
+    d[i] = q((l + (r - l) * s) * 1.04 + 4);
+    d[i + 1] = q((l + (g - l) * s) * 1.04 + 4);
+    d[i + 2] = q((l + (b - l) * s) * 1.04 + 4);
   }
   ctx.putImageData(data, 0, 0);
   return c;

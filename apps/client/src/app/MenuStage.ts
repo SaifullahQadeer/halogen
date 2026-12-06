@@ -11,9 +11,14 @@ const STUDIO_LIGHT = 0.6;
 /** Stand in the shouldered aimed idle instead of the relaxed idle. */
 const HOLD_AIM = false;
 
+/** Where the lobby studio stands: far from every map, so only the studio is ever in view. */
+const STUDIO_AT = new THREE.Vector3(6000, 0, 6000);
+const TEX = `${import.meta.env.BASE_URL}textures/`;
+
 /**
- * Lobby backdrop: the player's operator standing in the centre of the screen
- * on the current map, idling, framed by a slowly breathing camera.
+ * Lobby backdrop: the player's operator standing in the centre of the screen in a dark
+ * studio (matte concrete floor and walls with real textures, brand-colour light strips), idling,
+ * framed by a slowly breathing camera.
  */
 export class MenuStage {
   private operator: Combatant | null = null;
@@ -31,8 +36,87 @@ export class MenuStage {
   private ring: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
   /** Big angular HALOGEN emblem standing behind the operator (FX layer, one draw). */
   private emblem: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  /** The studio room around the operator. */
+  private studio: THREE.Group | null = null;
 
-  /** The emblem: two slanted amber blades with a soft glow, drawn once into a texture. */
+  /**
+   * A dark, matte room: worn concrete floor, precast concrete walls and ceiling, lit by the scene's
+   * light plus a faint self-lit copy of each texture so no wall goes black. Amber strips mark the back wall.
+   */
+  private makeStudio() {
+    const loader = new THREE.TextureLoader();
+    // Colour maps are turned grey once loaded: matte charcoal, whatever tint the photo had.
+    const tex = (file: string, srgb: boolean, rx: number, ry: number) => {
+      const t = loader.load(`${TEX}${file}`, (loaded) => {
+        if (!srgb) return;
+        const img = loaded.image as HTMLImageElement;
+        const cv = document.createElement("canvas");
+        cv.width = img.width;
+        cv.height = img.height;
+        const ctx = cv.getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(0, 0, cv.width, cv.height);
+        for (let i = 0; i < px.data.length; i += 4) {
+          const l = px.data[i] * 0.299 + px.data[i + 1] * 0.587 + px.data[i + 2] * 0.114;
+          px.data[i] = px.data[i + 1] = px.data[i + 2] = l;
+        }
+        ctx.putImageData(px, 0, 0);
+        (loaded as { image: unknown }).image = cv;
+        loaded.needsUpdate = true;
+      });
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(rx, ry);
+      t.anisotropy = 8;
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const surface = (name: string, rx: number, ry: number, tint: number, glow: number) => {
+      const diff = tex(`${name}_diff.jpg`, true, rx, ry);
+      return new THREE.MeshStandardMaterial({
+        color: tint,
+        map: diff,
+        normalMap: tex(`${name}_nor.jpg`, false, rx, ry),
+        roughnessMap: tex(`${name}_rough.jpg`, false, rx, ry),
+        roughness: 1,
+        metalness: 0,
+        emissive: 0x777777,
+        emissiveMap: diff,
+        emissiveIntensity: glow,
+      });
+    };
+    const g = new THREE.Group();
+    const plane = (w: number, h: number, m: THREE.Material, x: number, y: number, z: number, rx: number, ry: number) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, 0);
+      mesh.receiveShadow = true;
+      g.add(mesh);
+      return mesh;
+    };
+    const floor = surface("concrete_floor_worn_001", 6, 6, 0x55575c, 0.5);
+    const wall = surface("concrete_wall_008", 4, 2, 0x808285, 0.55);
+    const side = surface("concrete_wall_008", 3, 2, 0x4c4d50, 0.5);
+    const roof = surface("concrete_wall_008", 4, 4, 0x18191b, 0.4);
+    plane(16, 16, floor, 0, 0, 0, -Math.PI / 2, 0);
+    plane(16, 7, wall, 0, 3.5, -2.8, 0, 0);
+    plane(16, 7, side, -5, 3.5, 0, 0, Math.PI / 2);
+    plane(16, 7, side, 5, 3.5, 0, 0, -Math.PI / 2);
+    plane(16, 16, roof, 0, 6.5, 0, Math.PI / 2, 0);
+    // Amber light strips on the back wall: one along the floor, two upright either side of the emblem.
+    const strip = new THREE.MeshBasicMaterial({ color: 0x22d3c5, toneMapped: false, fog: false });
+    const bar = (w: number, h: number, x: number, y: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), strip);
+      m.position.set(x, y, -2.77);
+      g.add(m);
+    };
+    bar(7, 0.05, 0, 0.1);
+    bar(0.05, 3.4, -2.6, 1.9);
+    bar(0.05, 3.4, 2.6, 1.9);
+    this.gfx.scene.add(g);
+    return g;
+  }
+
+  /** The emblem: two slanted brand-colour blades with a soft glow, drawn once into a texture. */
   private makeEmblem() {
     const W = 512,
       H = 640;
@@ -52,20 +136,20 @@ export class MenuStage {
       [[360, 300], [450, 300], [360, 570], [40, 570], [110, 430], [295, 430]],
     ];
     g.save();
-    g.shadowColor = "rgba(255, 170, 20, 0.6)";
+    g.shadowColor = "rgba(34, 211, 197, 0.6)";
     g.shadowBlur = 26;
     for (const sh of shapes) {
       blade(sh);
       const grad = g.createLinearGradient(0, 60, 0, 580);
-      grad.addColorStop(0, "#f7bb1e");
-      grad.addColorStop(0.5, "#e9a40c");
-      grad.addColorStop(1, "#b97900");
+      grad.addColorStop(0, "#5cf0e0");
+      grad.addColorStop(0.5, "#22d3c5");
+      grad.addColorStop(1, "#0e8a82");
       g.fillStyle = grad;
       g.fill();
     }
     g.restore();
     // Faint inner bevel line for a machined edge.
-    g.strokeStyle = "rgba(255, 245, 200, 0.45)";
+    g.strokeStyle = "rgba(210, 255, 250, 0.45)";
     g.lineWidth = 3;
     for (const sh of shapes) {
       blade(sh);
@@ -108,6 +192,7 @@ export class MenuStage {
 
   hide(on: boolean) {
     if (this.operator) this.operator.root.visible = !on;
+    if (this.studio) this.studio.visible = !on;
     if (this.ring) this.ring.visible = !on;
     if (this.emblem) this.emblem.visible = !on;
   }
@@ -127,41 +212,10 @@ export class MenuStage {
     private color: number,
   ) {}
 
-  /**
-   * Stand the operator in sunlight with the sun behind the camera (front lit),
-   * on open ground so the camera 3.4 m away isn't inside a wall.
-   */
-  setMap(map: MapDef) {
-    const sun = new THREE.Vector3(map.sunDir.x, map.sunDir.y, map.sunDir.z).normalize();
-    const field = this.gfx.ambient;
-    let best = map.spawns[0].pos;
-    let bestDir = new THREE.Vector3(-best.x, 0, -best.z).normalize();
-    let bestScore = -Infinity;
-    const p = new THREE.Vector3();
-    for (const sp of map.spawns) {
-      for (const turn of [0, 0.5, -0.5, 1, -1]) {
-        // Camera toward the sun (rotated a little for variety), level.
-        const d = new THREE.Vector3(sun.x, 0, sun.z).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), turn);
-        let clear = true;
-        for (let k = 0.6; k <= 4.2; k += 0.4) {
-          if (field && field.heightAt(sp.pos.x + d.x * k, sp.pos.z + d.z * k) > sp.pos.y + 0.6) clear = false;
-        }
-        if (!clear) continue;
-        p.set(sp.pos.x, sp.pos.y + 1.3, sp.pos.z);
-        const lit = field ? field.sunVisibility(p, sun) : 1;
-        // Behind the operator: something solid within ~6 m makes a better backdrop than open sky.
-        let wall = 0;
-        for (let k = 1.5; k <= 6; k += 1.5) if (field && field.heightAt(sp.pos.x - d.x * k, sp.pos.z - d.z * k) > sp.pos.y + 2) wall = 1;
-        const score = lit * 3 + wall - Math.abs(turn) * 0.4;
-        if (score > bestScore) {
-          bestScore = score;
-          best = sp.pos;
-          bestDir = d;
-        }
-      }
-    }
-    this.pos.set(best.x, best.y, best.z);
-    this.toCam.copy(bestDir);
+  /** Stand the operator in the studio, facing the camera. */
+  setStudio() {
+    this.pos.copy(STUDIO_AT);
+    this.toCam.set(0, 0, 1);
     this.yaw = Math.atan2(-this.toCam.x, -this.toCam.z);
     this.ensure();
   }
@@ -177,12 +231,16 @@ export class MenuStage {
   }
 
   private ensure() {
+    if (!this.studio) {
+      this.studio = this.makeStudio();
+      this.studio.position.copy(this.pos);
+    }
     this.ring ??= this.makeRing();
-    // Warm studio glow under the operator (the team still shows on the armband).
-    this.ring.material.color.set(0xffb51e);
+    // Brand-colour glow under the operator (the team still shows on the armband).
+    this.ring.material.color.set(0x22d3c5);
     this.emblem ??= this.makeEmblem();
-    // 1.9 m behind the operator, facing the camera, its base a little below the knees.
-    const back = this.toCam.clone().multiplyScalar(-1.9);
+    // 2.2 m behind the operator, on the back wall, facing the camera.
+    const back = this.toCam.clone().multiplyScalar(-2.5);
     this.emblem.position.set(this.pos.x + back.x, this.pos.y + 1.55, this.pos.z + back.z);
     this.emblem.lookAt(this.pos.x + this.toCam.x * 10, this.pos.y + 1.55, this.pos.z + this.toCam.z * 10);
     this.ring.position.set(this.pos.x, this.pos.y + 0.02, this.pos.z);
@@ -231,6 +289,20 @@ export class MenuStage {
   dispose() {
     this.operator?.dispose();
     this.operator = null;
+    if (this.studio) {
+      this.studio.removeFromParent();
+      this.studio.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.geometry.dispose();
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.map?.dispose();
+        mat.normalMap?.dispose();
+        mat.roughnessMap?.dispose();
+        mat.dispose();
+      });
+      this.studio = null;
+    }
     if (this.emblem) {
       this.emblem.removeFromParent();
       this.emblem.geometry.dispose();
@@ -265,10 +337,9 @@ const blankSnapshot = (): PlayerSnapshot => ({
   health: 100,
   respawnIn: 0,
   protectedFor: 0,
-  slot: 0,
   weapon: "vanta",
-  loadout: { primary: "vanta", secondary: "sting" },
-  ammo: [30, 12],
+  loadout: { weapon: "vanta" },
+  ammo: 30,
   fireMode: "auto",
   reload: -1,
   draw: 1,
@@ -280,6 +351,7 @@ const blankSnapshot = (): PlayerSnapshot => ({
   deaths: 0,
   assists: 0,
   score: 0,
+  points: 0,
   streak: 0,
   shotsFired: 0,
   shotsHit: 0,

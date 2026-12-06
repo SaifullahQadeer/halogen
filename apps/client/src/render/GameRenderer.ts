@@ -40,7 +40,14 @@ const PROFILES: Record<Quality, QualityProfile> = {
   low: { shadows: false, shadowSize: 1024, softShadows: false, shadowEvery: 1, bloom: false, msaa: 0, fxaa: false, maxPixelRatio: 1, lamps: false, volumetrics: false, reflections: false, atmosphere: 0.35, grade: false },
   medium: { shadows: true, shadowSize: 2048, softShadows: false, shadowEvery: 2, bloom: false, msaa: 0, fxaa: true, maxPixelRatio: 1, lamps: true, volumetrics: false, reflections: true, atmosphere: 0.7, grade: true },
   // volumetrics (lamp light cones) stay off: KILN is a daylight map and the cones read as fake in sunlight.
-  high: { shadows: true, shadowSize: 4096, softShadows: true, shadowEvery: 1, bloom: true, msaa: 4, fxaa: false, maxPixelRatio: 2, lamps: true, volumetrics: false, reflections: true, atmosphere: 1, grade: true },
+  high: { shadows: true, shadowSize: 4096, softShadows: true, shadowEvery: 1, bloom: false, msaa: 4, fxaa: false, maxPixelRatio: 2, lamps: true, volumetrics: false, reflections: true, atmosphere: 1, grade: true },
+};
+
+/** The presets with anti-aliasing off (Settings › Video › Anti-Aliasing). */
+const NO_AA: Record<Quality, QualityProfile> = {
+  low: { ...PROFILES.low, msaa: 0, fxaa: false },
+  medium: { ...PROFILES.medium, msaa: 0, fxaa: false },
+  high: { ...PROFILES.high, msaa: 0, fxaa: false },
 };
 
 /** Layer for things that must not write depth in the pre-pass (transparent FX, sky). */
@@ -164,7 +171,7 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.4;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -210,15 +217,16 @@ export class GameRenderer {
     this.applyProfile();
   }
 
-  setQuality(q: Quality, renderScale: number, dynamicResolution = true) {
+  setQuality(q: Quality, renderScale: number, dynamicResolution = true, antiAliasing = true) {
     const scale = THREE.MathUtils.clamp(renderScale, 0.5, 1);
     this.drs.enabled = dynamicResolution;
     if (!dynamicResolution && this.drs.scale !== 1) {
       this.drs.scale = 1;
       if (this.composer) this.resize();
     }
-    if (this.profile === PROFILES[q] && this.renderScale === scale && this.composer) return;
-    this.profile = PROFILES[q];
+    const profile = antiAliasing ? PROFILES[q] : NO_AA[q];
+    if (this.profile === profile && this.renderScale === scale && this.composer) return;
+    this.profile = profile;
     this.renderScale = scale;
     this.drs.scale = 1;
     this.applyProfile();
@@ -238,7 +246,7 @@ export class GameRenderer {
       const envChanged = (this.scene.environment !== null) !== p.reflections;
       this.scene.environment = p.reflections ? this.env.envMap : null;
       // With IBL the sky already lights shadows; the hemisphere is only fill + ground bounce.
-      this.env.hemi.intensity = p.reflections ? 0.7 : 1.3;
+      this.env.hemi.intensity = p.reflections ? 1.6 : 2.3;
       if (envChanged)
         this.scene.traverse((o) => {
           const m = (o as THREE.Mesh).material;

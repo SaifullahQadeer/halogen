@@ -19,19 +19,17 @@ export interface HitboxPose {
 }
 
 /**
- * Head hitbox against the drawn operator (measured on the rigged operator's match LOD with the upper body
- * facing the aim: shoulders and head turned to it, torso levelled, head kept over the player's position by
- * `RiggedAvatar.anchorHead`; see CLAUDE.md "Operator running pose").
- *  - standing head centre 1.59 m (the visible head), running 4 cm lower (stride + lean), none crouched;
- *  - the head is over the capsule axis in every direction (forward / sideways / back within ~4 cm), so there is no
- *    sideways or forward shift with the velocity any more (RUN_HEAD_FORWARD is 0: kept for the old callers);
+ * Head hitbox against the drawn operator (measured on the clip-driven rigged operator):
+ *  - standing head centre 1.60 m over the capsule axis; running it leans ~0.27 m ahead and ~9 cm lower
+ *    going forward, ~0.1 m going sideways, little going back: RUN_HEAD_FORWARD / DROP are the compromise,
+ *    each within the head radius of the drawn head;
  *  - the crouch-walk clips keep the head ~25 cm higher than the crouch idle (1.38 vs 1.13 m): the head rises with the
- *    walking speed while crouched, and falls back above the crouch-walk speed limit (a slide glides at 19 m/s with the
- *    head at the crouch height), so a slide needs no extra state.
+ *    walking speed while crouched, and falls back above the crouch-walk speed limit (a slide glides much faster
+ *    with the head at the crouch height), so a slide needs no extra state.
  * Full running effect from 4 m/s.
  */
-export const RUN_HEAD_DROP = 0.04;
-export const RUN_HEAD_FORWARD = 0;
+export const RUN_HEAD_DROP = 0.07;
+export const RUN_HEAD_FORWARD = 0.2;
 export const CROUCH_WALK_RISE = 0.25;
 /**
  * Sliding: the operator sits on the floor with one leg out (the slide clip at 85 %, feet planted): visible head centre
@@ -171,6 +169,8 @@ export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
   const moveFrac = clamp(speed / MOVE.walkSpeed, 0, 1.4);
   s += w.spread.move * moveFrac * (1 - 0.6 * p.ads);
   if (!p.grounded && p.airTime > AIR_SPREAD_DELAY) s += w.spread.air;
+  // DEADSHOT: sliding is a major spread increase.
+  else if (p.sliding) s += w.spread.air * 0.6;
   if (p.grounded && p.crouch > 0.5 && !p.sliding) s *= 0.8;
   s += p.bloom * (1 - 0.5 * p.ads);
   return Math.min(s, w.spread.max + w.spread.air);

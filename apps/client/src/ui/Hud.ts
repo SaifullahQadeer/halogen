@@ -1,4 +1,4 @@
-import { TEAM_COLORS, TEAM_NAMES, teamIndex, WEAPONS, type PlayerSnapshot, type WeaponId, type WorldSnapshot } from "@halogen/shared";
+import { TEAM_COLORS, TEAM_NAMES, teamIndex, WEAPONS, type PlayerSnapshot, type WeaponId, type WorldSnapshot, isTeamMode } from "@halogen/shared";
 import type { NetStats } from "../session/Session";
 import { bindingLabel, type SettingsData } from "../core/Settings";
 import { applyCrosshair } from "./Crosshair";
@@ -56,7 +56,6 @@ export class Hud {
   private fModePulse = 0;
   private reloadBar: HTMLElement;
   private reloadFill: HTMLElement;
-  private slots: HTMLElement[];
   private hint: HTMLElement;
   private crosshair: HTMLElement;
   private hitmarker: HTMLElement;
@@ -134,7 +133,6 @@ export class Hud {
     this.fMode = h("div", { class: "fire-mode" });
     this.reloadFill = h("i");
     this.reloadBar = h("div", { class: "reload-bar" }, this.reloadFill);
-    this.slots = [0, 1].map(() => h("div", { class: "slot" }));
     this.hint = h("div", { class: "hud-hint" });
     this.crosshair = h("div", { class: "crosshair" });
     this.hitmarker = h("div", { class: "hitmarker" }, h("i"), h("i"), h("i"), h("i"));
@@ -150,7 +148,8 @@ export class Hud {
     for (const axis of ["x", "y"]) for (const d of [-4, -3, -2, -1, 1, 2, 3, 4]) ticks.append(h("i", { class: `sc-tick ${axis}`, style: `--d:${d}` }));
     this.scope = h(
       "div",
-      { class: "scope" },
+      // The pack's scope image (white = clear lens, black = housing) is multiplied over the view.
+      { class: "scope pack", style: `--scope-img: url("${import.meta.env.BASE_URL}textures/pack/sniperscope.webp")` },
       h("div", { class: "sc-lens" }),
       h("div", { class: "sc-post l" }),
       h("div", { class: "sc-post r" }),
@@ -180,7 +179,7 @@ export class Hud {
       this.elim,
       this.hint,
       this.health,
-      h("div", { class: "hud-ammo" }, h("div", { class: "w-head" }, this.wName, this.fMode), h("div", { class: "ammo-row" }, this.ammoMag, this.ammoMax), this.pips, this.reloadBar, h("div", { class: "slots" }, ...this.slots)),
+      h("div", { class: "hud-ammo" }, h("div", { class: "w-head" }, this.wName, this.fMode), h("div", { class: "ammo-row" }, this.ammoMag, this.ammoMax), this.pips, this.reloadBar),
     );
   }
 
@@ -192,7 +191,7 @@ export class Hud {
     const { me, snap } = f;
     // Top bar.
     setText(this.timer, snap.phase === "waiting" ? "LOBBY" : snap.phase === "ended" ? "END" : snap.timeLeft > 0 ? fmtTime(snap.timeLeft) : "∞");
-    const team = snap.mode === "tdm" ? teamIndex(me.color) : -1;
+    const team = isTeamMode(snap.mode) ? teamIndex(me.color) : -1;
     if (team !== this.teamShown) {
       // Team modes: your team's total against the enemy's, in team colours.
       this.teamShown = team;
@@ -252,7 +251,7 @@ export class Hud {
 
     // Ammo & weapon.
     const w = WEAPONS[me.weapon];
-    const ammo = me.ammo[me.slot];
+    const ammo = me.ammo;
     setText(this.ammoMag, String(ammo));
     setText(this.ammoMax, `/ ${w.magSize}`);
     toggleClass(this.ammoMag, "empty", ammo === 0);
@@ -278,17 +277,6 @@ export class Hud {
     toggleClass(this.fMode, "pulse", this.fModePulse > 0);
     toggleClass(this.reloadBar, "hidden", me.reload < 0);
     if (me.reload >= 0) this.reloadFill.style.transform = `scaleX(${me.reload})`;
-    const ids: WeaponId[] = [me.loadout.primary, me.loadout.secondary];
-    const keys = [this.settings.bindings.primary, this.settings.bindings.secondary];
-    this.slots.forEach((el, i) => {
-      const label = `${bindingLabel(keys[i])}|${WEAPONS[ids[i]].name.split(" ")[0]}`;
-      if (el.dataset.label !== label) {
-        el.dataset.label = label;
-        el.replaceChildren(h("kbd", null, bindingLabel(keys[i])), WEAPONS[ids[i]].name.split(" ")[0]);
-      }
-      toggleClass(el, "on", me.slot === i);
-    });
-
     let hint = "";
     if (me.alive) {
       if (me.reload >= 0) hint = "Reloading";
@@ -409,8 +397,7 @@ export class Hud {
   /** Big centre banner for your kill: ELIMINATED + the victim's name, headshot and range. */
   eliminated(name: string, color: number, headshot: boolean, weapon: WeaponId, distance: number, streak?: string) {
     this.elim.replaceChildren(
-      h("div", { class: "elim-tag" }, headshot ? "Headshot" : "Enemy down"),
-      h("div", { class: "elim-title" }, "Eliminated"),
+      h("div", { class: "elim-tag" }, headshot ? "Headshot" : "Eliminated"),
       h("div", { class: "elim-name", style: { color: hex(color) } }, name),
       h("div", { class: "elim-meta" }, `${WEAPONS[weapon].name} · ${Math.round(distance)} m · +${headshot ? 125 : 100}`),
       h("div", { class: `elim-streak${streak ? "" : " hidden"}` }, streak ?? ""),

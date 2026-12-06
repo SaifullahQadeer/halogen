@@ -1,9 +1,10 @@
-import { TEAM_NAMES, teamIndex, WEAPONS, type PlayerSnapshot, type WeaponId, type WorldSnapshot } from "@halogen/shared";
+import { TEAM_NAMES, teamIndex, WEAPONS, type PlayerSnapshot, type WeaponId, type WorldSnapshot, isTeamMode } from "@halogen/shared";
 import type { Input } from "../core/Input";
 import type { Settings } from "../core/Settings";
 import { h, hex } from "./dom";
 import { rankPlayers, scoreTables } from "./Scoreboard";
 import { SettingsPanel } from "./SettingsPanel";
+import { movementPanel } from "./MovementPanel";
 
 export const clickToPlay = (text: string, sub: string, onClick: () => void) =>
   h("div", { class: "click-to-play", onclick: () => onClick() }, h("div", { class: "cta" }, text), h("div", { class: "muted" }, sub), h("div", { class: "pad-hint" }, "Controller: press A"));
@@ -49,6 +50,8 @@ export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb:
             { class: "pause-actions" },
             h("button", { class: "btn primary", attrs: { type: "button" }, onclick: () => cb.onResume() }, cb.resumeLabel ?? "Resume"),
             h("button", { class: "btn", attrs: { type: "button" }, onclick: () => showSettings() }, "Settings"),
+            // Offline only: online play runs the server's movement values.
+            paused ? h("button", { class: "btn", attrs: { type: "button" }, onclick: () => root.replaceChildren(movementPanel(() => showMain())) }, "Movement tuning") : null,
             h("button", { class: "btn danger", attrs: { type: "button" }, onclick: () => confirmLeave() }, "Leave match"),
           ),
         ),
@@ -69,53 +72,62 @@ export const pauseMenu = (settings: Settings, input: Input, paused: boolean, cb:
   return root;
 };
 
-/** Death overlay with killer info, countdown and quick loadout change. */
+/**
+ * Elimination screen: who got you (name, their health, gun, range) on top, the respawn bar and
+ * whose view you are watching at the bottom, and your own gun at the right. The camera sits in the
+ * killer's eyes meanwhile (ClientGame).
+ */
 export class DeathScreen {
   readonly el: HTMLElement;
-  private timer: HTMLElement;
-  private by: HTMLElement;
-  private bar: HTMLElement;
+  private top: HTMLElement;
+  private spectating: HTMLElement;
+  private gun: HTMLElement;
+  private fill: HTMLElement;
+  private label: HTMLElement;
   private total = 0;
 
   constructor() {
-    this.timer = h("b", null, "3");
-    this.by = h("div", { class: "d-card" });
-    this.bar = h("i");
+    this.top = h("div", { class: "dz-top" });
+    this.spectating = h("div", { class: "dz-spec" });
+    this.gun = h("div", { class: "dz-gun" });
+    this.fill = h("i");
+    this.label = h("span", null, "Respawning");
     this.el = h(
       "div",
       { class: "death hidden" },
-      h("div", { class: "d-top" }, h("div", { class: "d-kicker" }, "You were"), h("div", { class: "d-title" }, "Eliminated")),
-      this.by,
-      h("div", { class: "d-timer" }, h("span", null, "Redeploying in ", this.timer, " s"), h("div", { class: "d-bar" }, this.bar)),
-      h("div", { class: "d-hint" }, "Esc · menu"),
+      this.top,
+      this.gun,
+      h("div", { class: "dz-bottom" }, this.spectating, h("div", { class: "dz-respawn" }, this.fill, this.label), h("div", { class: "dz-hint" }, "Esc · menu")),
     );
   }
 
-  show(killer: PlayerSnapshot | undefined, weapon: WeaponId, headshot: boolean, selfKill: boolean, distance = 0) {
+  show(killer: PlayerSnapshot | undefined, weapon: WeaponId, headshot: boolean, selfKill: boolean, distance = 0, own?: WeaponId) {
     this.el.classList.remove("hidden");
     this.total = 0;
+    if (own) {
+      const w = WEAPONS[own];
+      this.gun.replaceChildren(h("small", null, "Your gun"), h("b", null, w.name), h("span", null, `${w.role} · ${w.magSize} rounds`));
+    }
     if (selfKill || !killer) {
-      this.by.replaceChildren(h("div", { class: "d-label" }, "Cause"), h("div", { class: "d-name" }, "Fell out of the arena"));
+      this.top.replaceChildren(h("small", null, "Eliminated"), h("b", { class: "dz-name" }, "Fell out of the arena"));
+      this.spectating.replaceChildren();
       return;
     }
-    this.by.replaceChildren(
-      h("div", { class: "d-label" }, "Eliminated by"),
-      h("div", { class: "d-name", style: { color: hex(killer.color) } }, killer.name),
-      h(
-        "div",
-        { class: "d-stats" },
-        h("span", null, h("small", null, "Weapon"), WEAPONS[weapon].name),
-        h("span", null, h("small", null, "Range"), `${Math.round(distance)} m`),
-        h("span", null, h("small", null, "Their health"), `${Math.max(0, Math.ceil(killer.health))}`),
-        headshot ? h("span", { class: "hs" }, h("small", null, "Hit"), "Headshot") : null,
-      ),
+    const hp = Math.max(0, Math.ceil(killer.health));
+    this.top.replaceChildren(
+      h("small", null, "Eliminated by"),
+      h("b", { class: "dz-name" }, killer.name),
+      h("div", { class: "dz-hp", attrs: { title: `${hp} health left` } }, h("i", { style: `width:${Math.min(100, hp)}%` }), h("span", null, `${hp} HP`)),
+      h("div", { class: "dz-meta" }, h("span", null, WEAPONS[weapon].name), h("span", null, `${Math.round(distance)} m`), headshot ? h("span", { class: "hs" }, "Headshot") : null),
     );
+    this.spectating.replaceChildren(h("small", null, "Spectating"), h("b", null, killer.name));
   }
 
   update(respawnIn: number) {
-    this.timer.textContent = respawnIn.toFixed(1);
     this.total = Math.max(this.total, respawnIn);
-    this.bar.style.transform = `scaleX(${this.total > 0 ? (1 - respawnIn / this.total).toFixed(3) : "1"})`;
+    const done = this.total > 0 ? 1 - respawnIn / this.total : 1;
+    this.fill.style.transform = `scaleX(${done.toFixed(3)})`;
+    this.label.textContent = respawnIn > 0.05 ? `Respawning in ${respawnIn.toFixed(1)}` : "Deploying";
   }
 
   hide() {
@@ -138,7 +150,7 @@ export const resultsScreen = (snap: WorldSnapshot, localId: string, cb: ResultsC
   const me = snap.players.find((p) => p.id === localId)!;
   const place = ranked.findIndex((p) => p.id === localId) + 1;
   const winner = snap.players.find((p) => p.id === snap.winnerId);
-  const team = snap.mode === "tdm" ? teamIndex(me.color) : -1;
+  const team = isTeamMode(snap.mode) ? teamIndex(me.color) : -1;
   const winTeam = team >= 0 && winner ? teamIndex(winner.color) : -1;
   const won = team >= 0 ? winTeam === team : snap.winnerId === localId;
   const kd = me.deaths > 0 ? (me.kills / me.deaths).toFixed(2) : me.kills.toFixed(2);

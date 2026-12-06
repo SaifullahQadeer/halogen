@@ -19,11 +19,11 @@ beforeAll(async () => {
 });
 
 const settings = { ...DEFAULT_MATCH, timeLimit: 0, killLimit: 999 };
-const loadout = { primary: "vanta" as const, secondary: "sting" as const };
+const loadout = { weapon: "vanta" as const };
 
 /** A scripted input stream exercising run, strafe, jump, crouch, slide, fire, reload, switch. */
 const script = (i: number, yaw0: number): InputCommand => {
-  const c = emptyInput(i + 1, yaw0 + Math.sin(i / 40) * 0.6, Math.sin(i / 25) * 0.2, 0);
+  const c = emptyInput(i + 1, yaw0 + Math.sin(i / 40) * 0.6, Math.sin(i / 25) * 0.2);
   c.moveZ = i % 200 < 150 ? 1 : -1;
   c.moveX = Math.sin(i / 30) > 0.5 ? 1 : 0;
   if (i % 90 === 10) c.buttons |= Btn.Jump;
@@ -31,7 +31,6 @@ const script = (i: number, yaw0: number): InputCommand => {
   else if (i % 120 < 60) c.buttons |= Btn.Sprint;
   if (i % 150 > 100) c.buttons |= Btn.Fire;
   if (i % 300 === 250) c.buttons |= Btn.Reload;
-  c.slot = i % 400 > 340 ? 1 : 0;
   return c;
 };
 
@@ -54,8 +53,7 @@ describe("client prediction parity", () => {
     }
     expect(maxErr).toBeLessThan(0.02);
     expect(shotsClient).toBe(shotsServer);
-    expect(cp.weapons[0].ammo).toBe(sp.weapons[0].ammo);
-    expect(cp.slot).toBe(sp.slot);
+    expect(cp.gun.ammo).toBe(sp.gun.ammo);
   });
 
   it("reconciliation (apply acked state + replay pending inputs) converges", () => {
@@ -85,18 +83,17 @@ describe("client prediction parity", () => {
 });
 
 describe("shotgun prediction", () => {
-  /** Spam-click (buffered pulls), reload, interrupt the reload by firing, switch. */
+  /** Spam-click (buffered pulls), reload, interrupt the reload by firing. */
   const shotgunScript = (i: number): InputCommand => {
-    const c = emptyInput(i + 1, Math.sin(i / 50) * 0.8, 0.3, 0);
+    const c = emptyInput(i + 1, Math.sin(i / 50) * 0.8, 0.3);
     c.moveZ = i % 160 < 100 ? 1 : 0;
     if (i % 11 === 0) c.buttons |= Btn.Fire;
     if (i % 260 === 200) c.buttons |= Btn.Reload;
-    c.slot = i % 500 > 470 ? 1 : 0;
     return c;
   };
 
   it("buffered pulls and shell-by-shell reloads predict exactly, through reconciliation", () => asPumpGun(() => {
-    const sg = { primary: "breaker" as const, secondary: "sting" as const };
+    const sg = { weapon: "breaker" as const };
     const server = new GameWorld(settings, 5);
     const client = new GameWorld(settings, 99);
     const sp = server.addPlayer({ id: "p", name: "p", isBot: false, loadout: sg, color: PLAYER_COLORS[0] });
@@ -125,7 +122,7 @@ describe("shotgun prediction", () => {
     for (let s = 900 - LATENCY + 1; s <= 900; s++) server.step(new Map([["p", pending.find((c) => c.seq === s)!]]));
     expect(shellsServer).toBeGreaterThan(0);
     expect(interrupts).toBeGreaterThan(0);
-    expect(cp.weapons[0].ammo).toBe(sp.weapons[0].ammo);
+    expect(cp.gun.ammo).toBe(sp.gun.ammo);
     expect(cp.shotIndex).toBe(sp.shotIndex);
     expect(cp.reloadTimer).toBeCloseTo(sp.reloadTimer, 9);
     expect(cp.fireBuffer).toBeCloseTo(sp.fireBuffer, 9);
@@ -136,17 +133,17 @@ describe("shotgun prediction", () => {
 describe("lag compensation with fractional view ticks", () => {
   it("hits a strafing target at an interpolated past position", () => {
     const w = new GameWorld(settings, 3);
-    const a = w.addPlayer({ id: "a", name: "a", isBot: false, loadout: { primary: "lance", secondary: "sting" }, color: 1 });
+    const a = w.addPlayer({ id: "a", name: "a", isBot: false, loadout: { weapon: "lance" }, color: 1 });
     const b = w.addPlayer({ id: "b", name: "b", isBot: false, loadout, color: 2 });
     a.pos = { x: -20, y: 0.05, z: 24 };
     b.pos = { x: -20, y: 0.05, z: 14 };
-    const idle = () => new Map([["a", { ...emptyInput(w.tick + 1, 0, 0, 0), buttons: Btn.Ads }], ["b", emptyInput(w.tick + 1, 0, 0, 0)]]);
+    const idle = () => new Map([["a", { ...emptyInput(w.tick + 1, 0, 0), buttons: Btn.Ads }], ["b", emptyInput(w.tick + 1, 0, 0)]]);
     for (let i = 0; i < 30; i++) w.step(idle());
     a.protectedFor = b.protectedFor = 0;
     // b strafes right; record where b is at a fractional tick.
     const ticks: { tick: number; x: number }[] = [];
     for (let i = 0; i < 20; i++) {
-      w.step(new Map([["a", { ...emptyInput(w.tick + 1, 0, 0, 0), buttons: Btn.Ads }], ["b", { ...emptyInput(w.tick + 1, 0, 0, 0), moveX: 1 }]]));
+      w.step(new Map([["a", { ...emptyInput(w.tick + 1, 0, 0), buttons: Btn.Ads }], ["b", { ...emptyInput(w.tick + 1, 0, 0), moveX: 1 }]]));
       ticks.push({ tick: w.tick, x: b.pos.x });
     }
     const view = ticks[4].tick + 0.5;
@@ -158,7 +155,7 @@ describe("lag compensation with fractional view ticks", () => {
     const yaw = Math.atan2(-dx, -dz);
     const pitch = Math.atan2(b.pos.y + 1.0 - eye.y, Math.hypot(dx, dz));
     a.cooldown = 0;
-    const ev = w.step(new Map([["a", { ...emptyInput(w.tick + 1, yaw, pitch, 0), buttons: Btn.Fire | Btn.Ads, viewTick: view }]]));
+    const ev = w.step(new Map([["a", { ...emptyInput(w.tick + 1, yaw, pitch), buttons: Btn.Fire | Btn.Ads, viewTick: view }]]));
     expect(Math.abs(b.pos.x - viewX)).toBeGreaterThan(0.5); // b has moved on
     expect(ev.some((e) => e.type === "damage" && e.victim === "b")).toBe(true);
   });

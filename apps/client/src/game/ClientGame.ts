@@ -1,40 +1,21 @@
 import * as THREE from "three";
-import {
-  Btn,
-  HITBOX,
-  MOVE,
-  PLAYER,
-  TEAM_NAMES,
-  TICK_DT,
-  WEAPONS,
-  teamIndex,
-  hitTestPose,
-  headCenter,
-  SLIDE_BODY_DROP,
-  lerp,
-  lerpAngle,
-  type GameEvent,
-  type InputCommand,
-  type MaterialId,
-  type PlayerSnapshot,
-  type WeaponId,
-  type WeaponSlot,
-  type MatchPhase,
-  type WorldSnapshot,
-} from "@halogen/shared";
+import { Btn, HITBOX, MOVE, PLAYER, TEAM_NAMES, TICK_DT, WEAPONS, teamIndex, hitTestPose, headCenter, SLIDE_BODY_DROP, lerp, lerpAngle, type GameEvent, type InputCommand, type MaterialId, type PlayerSnapshot, type WeaponId, type MatchPhase, type WorldSnapshot, isTeamMode } from "@halogen/shared";
 import type { AudioEngine } from "../audio/AudioEngine";
 import type { Input } from "../core/Input";
+import { MoveTuning } from "../core/MoveTuning";
 import { PAD_TURN_RATE, type PadMenuKey } from "../core/Gamepad";
 import { padNavigate } from "../ui/PadNav";
-import { verticalFov, type Action, type Quality, type Settings } from "../core/Settings";
+import { bindingLabel, verticalFov, type Action, type Quality, type Settings } from "../core/Settings";
 import { createCombatant, type Combatant } from "../render/Combatant";
 import type { SurfaceKind } from "../render/Effects";
 import { FX_LAYER, type GameRenderer } from "../render/GameRenderer";
 import type { Session } from "../session/Session";
 import { DamageNumbers } from "../ui/DamageNumbers";
 import { Nameplates } from "../ui/Nameplates";
+import { ObjectiveMarkers, teamName } from "../ui/ObjectiveMarkers";
+import { ObjectiveView } from "../render/ObjectiveView";
 import { h, toggleClass } from "../ui/dom";
-import { recordMatch } from "../core/Career";
+import { HEADSHOT_XP, recordMatch } from "../core/Career";
 import { Hud } from "../ui/Hud";
 import { Minimap, type RadarPlayer } from "../ui/Minimap";
 import { MatchLobby } from "../ui/MatchLobby";
@@ -60,12 +41,16 @@ const _dbgHead = { x: 0, y: 0, z: 0 };
  */
 const TP_RIGHT = 0.4;
 const TP_UP = 0.5;
+/** Third-person camera: distance kept from walls, and the offsets of the clearance rays around its line (m). */
+const CAMERA_GAP = 0.25;
+const CAMERA_PROBES: readonly (readonly [number, number, number])[] = [[0, 0, 0], [0.18, 0, 0], [-0.18, 0, 0], [0, 0.18, 0], [0, -0.18, 0], [0, 0, 0.18], [0, 0, -0.18]];
 const TP_BACK = 2.9;
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
+const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
 const DOWN_V = { x: 0, y: -1, z: 0 };
 
 /** Clamp `c` into the range between 0 and `v` (either sign). */
@@ -104,7 +89,6 @@ export class ClientGame {
   private seq = 0;
   private yaw = 0;
   private pitch = 0;
-  private slot: WeaponSlot = 0;
   private adsToggled = false;
   private crouchToggled = false;
   private sprintToggled = false;
@@ -125,6 +109,10 @@ export class ClientGame {
   private readonly lastPos = new Map<string, THREE.Vector3>();
   private killerId: string | null = null;
   private deathTime = 0;
+  /** The killer whose eyes the camera sits in while you are down. */
+  private spectated: string | null = null;
+  /** The killer's body, hidden while their view is shown. */
+  private hiddenAvatar: string | null = null;
   /**
    * Camera recoil shown on screen. It eases (~25 ms) toward the sim's newest
    * recoil, which is exactly what the next round is fired with, so the
@@ -151,6 +139,8 @@ export class ClientGame {
   private vmSky = 1;
   private readonly dmgNums = new DamageNumbers();
   private readonly plates: Nameplates;
+  private readonly markers = new ObjectiveMarkers();
+  private readonly objectiveView: ObjectiveView;
   private readonly minimap = new Minimap();
   private readonly radar: RadarPlayer[] = [];
   /** Last impact point on each player (anchors damage numbers where the round landed). */
@@ -213,9 +203,12 @@ export class ClientGame {
     this.dmgNums.enabled = settings.data.damageNumbers;
     this.plates = new Nameplates(session.physics, (id) => this.interpCache.get(id));
     this.root.prepend(this.plates.el);
+    this.root.prepend(this.markers.el);
+    this.root.append(this.markers.status);
+    this.objectiveView = new ObjectiveView(this.gfx.scene);
     this.minimap.setMap(session.map);
     this.minimap.visible = settings.data.minimap;
-    this.hud.el.append(this.minimap.el);
+    this.hud.el.append(this.minimap.el, this.speedo, this.slideHint);
     uiRoot.append(this.root);
     gfx.showViewmodel = true;
 
@@ -470,7 +463,7 @@ export class ClientGame {
       return;
     }
     const me = this.curById.get(this.session.localId);
-    const team = this.cur.mode === "tdm" && me ? teamIndex(me.color) : -1;
+    const team = isTeamMode(this.cur.mode) && me ? teamIndex(me.color) : -1;
     this.hud.notice(team >= 0 ? `Joined ${TEAM_NAMES[team]}` : "Joined the match", `First to ${this.cur.killLimit}`, true);
     if (this.cur.phase === "ended") {
       // Deployed during intermission: wait on the results screen like everyone else
@@ -549,15 +542,6 @@ export class ClientGame {
     const d = this.settings.data;
     if (a === "fire") this.latchFireAim();
     switch (a) {
-      case "primary":
-        this.slot = 0;
-        break;
-      case "secondary":
-        this.slot = 1;
-        break;
-      case "swap":
-        this.slot = this.slot === 0 ? 1 : 0;
-        break;
       case "ads":
         if (d.toggleAds) this.adsToggled = !this.adsToggled;
         break;
@@ -614,7 +598,6 @@ export class ClientGame {
       yaw: click ? click.yaw : this.aimCorrected ? this.aimYaw : this.yaw,
       pitch: click ? click.pitch : this.aimCorrected ? this.aimPitch : this.pitch,
       buttons,
-      slot: this.slot,
       viewTick: this.cur.tick,
     };
   }
@@ -644,9 +627,9 @@ export class ClientGame {
     let dPitch = -mdy * sens * d.sensitivityY * (d.invertY ? -1 : 1);
     if (padLook) {
       // Right stick: a turn rate (rad/s), scaled by the same ADS blend and aim-assist friction as the mouse.
-      const rate = PAD_TURN_RATE * d.padSensitivity * lerp(1, d.adsSensitivity * Math.max(0.35, zoomScale), ads) * (1 - this.assistW) * dt;
+      const rate = PAD_TURN_RATE * d.padSensitivity * lerp(1, d.padAdsSensitivity * Math.max(0.35, zoomScale), ads) * (1 - this.assistW) * dt;
       dYaw -= pad.lookX * rate;
-      dPitch -= pad.lookY * rate * 0.75 * d.sensitivityY * (d.invertY ? -1 : 1);
+      dPitch -= pad.lookY * rate * 0.75 * d.padSensitivityY * (d.padInvertY ? -1 : 1);
     }
     this.yaw += dYaw;
     this.pitch += dPitch;
@@ -656,6 +639,42 @@ export class ClientGame {
     this.recoilCompY = within(this.recoilCompY - dYaw, this.viewRecoilY);
   }
 
+  /** DEADSHOT-style slide indicator: the bound key and arrows, dimmed while sliding or cooling down. */
+  private readonly slideHint = h("div", { class: "slide-hint" }, h("span", { class: "sh-key" }), h("span", { class: "sh-arrows" }, "›››"));
+  private slideWait = 0;
+  private slideWas = false;
+  private slideKey = "";
+  private updateSlideHint(dt: number, me: PlayerSnapshot) {
+    const key = bindingLabel(this.settings.data.bindings.sprint).replace(/^[LR]-/, "").toUpperCase();
+    if (key !== this.slideKey) this.slideHint.firstElementChild!.textContent = `[${(this.slideKey = key)}] SLIDE`;
+    // The cooldown runs from the end of a slide, on the ground (as in the sim).
+    if (this.slideWas && !me.sliding) this.slideWait = MOVE.slideCooldown;
+    this.slideWas = me.sliding;
+    if (!me.sliding && me.grounded) this.slideWait = Math.max(0, this.slideWait - dt);
+    toggleClass(this.slideHint, "off", me.sliding || this.slideWait > 0);
+  }
+
+  /** Movement tuning: horizontal speed and the best of the last 2 s, on screen (offline only). */
+  private readonly speedo = h("div", { class: "speedo", style: "display:none" });
+  private speedoPeak = { v: 0, at: 0 };
+  private speedoText = "";
+  private updateSpeedo(dt: number, me: PlayerSnapshot) {
+    const show = MoveTuning.showSpeed && !MoveTuning.online;
+    this.speedo.style.display = show ? "" : "none";
+    if (!show) return;
+    const v = Math.hypot(me.vel.x, me.vel.z);
+    this.speedoPeak.at += dt;
+    if (v >= this.speedoPeak.v || this.speedoPeak.at > 2) this.speedoPeak = { v, at: 0 };
+    const text = `${v.toFixed(1)} m/s · peak ${this.speedoPeak.v.toFixed(1)} · ${me.grounded ? "ground" : "air"}${me.sliding ? " · slide" : ""}`;
+    if (text !== this.speedoText) this.speedo.textContent = this.speedoText = text;
+  }
+
+  /** Clock time of the last "Headshot +50" notice (a shotgun volley shows one). */
+  private lastHeadshotNotice = -1;
+
+  /** Snapshot tick of the last scope-in click (one per ADS start). */
+  private scopeClickTick = -1;
+
   /** Victim id -> clock time of the last predicted (client-side) hit marker, so the server's damage event does not double it. */
   private readonly predictedHit = new Map<string, number>();
   /** Online: show the hit marker at once from the predicted impact; the server's damage event confirms the numbers and kills. */
@@ -664,7 +683,7 @@ export class ClientGame {
     for (const imp of impacts) {
       if (!imp.playerId) continue;
       const v = this.curById.get(imp.playerId);
-      if (!v || !v.alive || (this.cur.mode !== "ffa" && me && v.color === me.color)) continue;
+      if (!v || !v.alive || (isTeamMode(this.cur.mode) && me && v.color === me.color)) continue;
       this.hud.hit(imp.headshot ? "head" : "body");
       this.audio.hitMarker(!!imp.headshot);
       this.predictedHit.set(imp.playerId, this.clock);
@@ -703,21 +722,9 @@ export class ClientGame {
 
     // Mouse look every frame for minimum latency (and again at the instant of a click, see fireAim).
     this.applyMouseLook(dt);
-    if (this.input.enabled && meNow?.alive !== false && meNow?.pending !== true) {
-      const wheel = this.input.consumeWheel();
-      if (wheel !== 0) this.slot = this.slot === 0 ? 1 : 0;
-    } else {
-      this.input.consumeWheel();
-    }
     // Third person: re-point the shot at what the crosshair covers now, with this frame's mouse
     // aim (it used to be computed after the render, so the command carried last frame's aim).
     this.updateAimCorrection();
-
-    // A weapon swap cancels the sim's reload: stop the reload foley still to come.
-    if (this.slot !== this.audioSlot) {
-      this.audioSlot = this.slot;
-      this.audio.cancelReload();
-    }
 
     // Fixed-step simulation.
     // Offline: the sim pauses with the menu. Online: the server never pauses, so keep
@@ -746,7 +753,6 @@ export class ClientGame {
 
   /** Colour each third-person body was built with (rebuilt when a player changes team). */
   private readonly avatarColor = new Map<string, number>();
-  private audioSlot = 0;
   private slowTime = 0;
   private lastStepDown = -1e9;
 
@@ -853,6 +859,11 @@ export class ClientGame {
     const w = WEAPONS[me.weapon];
     const ads = lerp(prevMe.ads, me.ads, alpha);
     const adsEase = ads * ads * (3 - 2 * ads);
+    // Scope-in click as a scoped gun starts aiming.
+    if (w.scoped && me.alive && me.ads > 0 && prevMe.ads === 0 && this.scopeClickTick !== this.cur.tick) {
+      this.scopeClickTick = this.cur.tick;
+      this.audio.scope();
+    }
 
     // Springs.
     // Fixed substeps keep the spring stable at low frame rates.
@@ -907,19 +918,28 @@ export class ClientGame {
       this.recoilCompY = within(this.recoilCompY, this.viewRecoilY);
       cam.rotation.set(this.pitch + this.viewRecoilP, this.yaw + this.viewRecoilY, 0);
       this.deathTime = 0;
+      this.spectated = null;
       this.thirdPersonCamera(dt, ads, w.scoped);
     } else {
-      // Death cam: rise above the body and track the killer.
+      // Down: watch through the killer's eyes (their aim, their gun) until you respawn.
       this.recoilCompP = this.recoilCompY = 0;
       this.deathTime += dt;
-      const rise = Math.min(1, this.deathTime / 1.2);
-      cam.position.set(local.pos.x, local.pos.y + 1.4 + rise * 2.2, local.pos.z);
       const killer = this.killerId ? this.interpPlayer(this.killerId, alpha) : null;
-      if (killer && killer.p.alive && killer.p.id !== me.id) {
-        tmpV.set(killer.pos.x, killer.pos.y + 1.2, killer.pos.z);
-        tmpQ.setFromRotationMatrix(tmpM.lookAt(cam.position, tmpV, UP));
-        cam.quaternion.slerp(tmpQ, 1 - Math.exp(-4 * dt));
+      if (killer && killer.p.alive && killer.p.id !== me.id && !killer.p.pending) {
+        const eye = PLAYER.standEye + (PLAYER.crouchEye - PLAYER.standEye) * killer.crouch;
+        tmpV.set(killer.pos.x, killer.pos.y + eye, killer.pos.z);
+        const k = 1 - Math.exp(-9 * dt);
+        if (this.spectated !== killer.p.id) cam.position.set(local.pos.x, local.pos.y + 1.4, local.pos.z);
+        cam.position.lerp(tmpV, this.spectated === killer.p.id ? Math.max(k, 0.6) : k);
+        tmpQ.setFromEuler(tmpEuler.set(killer.pitch + killer.p.recoilPitch, killer.yaw + killer.p.recoilYaw, 0));
+        if (this.spectated !== killer.p.id) cam.quaternion.copy(tmpQ);
+        else cam.quaternion.slerp(tmpQ, 1 - Math.exp(-14 * dt));
+        this.spectated = killer.p.id;
       } else {
+        // Nobody to watch (self kill, killer gone): rise above the body and look down.
+        this.spectated = null;
+        const rise = Math.min(1, this.deathTime / 1.2);
+        cam.position.set(local.pos.x, local.pos.y + 1.4 + rise * 2.2, local.pos.z);
         cam.rotation.x = lerp(cam.rotation.x, -0.6, 1 - Math.exp(-2 * dt));
       }
     }
@@ -958,10 +978,23 @@ export class ClientGame {
       const ip = this.interpPlayer(p.id, alpha)!;
       // Team modes: teammates glow in your team colour, enemies get a faint rim in theirs.
       if (av.setHighlight) {
-        const team = this.cur.mode !== "ffa" && !me.pending;
+        const team = isTeamMode(this.cur.mode) && !me.pending;
         av.setHighlight(p.color, !team ? 0 : p.color === me.color ? 0.55 : 0.18);
       }
       av.update(p, ip.pos, ip.yaw, ip.pitch, dt);
+    }
+    // The killer's body is out of the way of their own view.
+    if (this.hiddenAvatar && this.hiddenAvatar !== this.spectated) {
+      const prev = this.avatars.get(this.hiddenAvatar);
+      if (prev) prev.root.visible = true;
+      this.hiddenAvatar = null;
+    }
+    if (this.spectated) {
+      const av = this.avatars.get(this.spectated);
+      if (av) {
+        av.root.visible = false;
+        this.hiddenAvatar = this.spectated;
+      }
     }
     for (const [id, av] of this.avatars) {
       const p = this.curById.get(id);
@@ -1005,20 +1038,25 @@ export class ClientGame {
       this.vmSky += (sky - this.vmSky) * (1 - Math.exp(-dt * 5));
       vm.setAmbient(this.vmSun, this.vmSky);
     }
+    // Whose hands the viewmodel shows: yours, or the killer's while you watch them.
+    const watched = this.spectated ? (this.curById.get(this.spectated) ?? null) : null;
+    const src = watched ?? me;
+    const srcYaw = watched ? watched.yaw : this.yaw;
     vm.update(
       dt,
       {
-        weapon: me.weapon,
-        ads,
-        sprinting: me.sprinting,
-        sliding: me.sliding,
-        speed: Math.hypot(me.vel.x, me.vel.z),
+        weapon: src.weapon,
+        ads: watched ? watched.ads : ads,
+        sprinting: src.sprinting,
+        sliding: src.sliding,
+        speed: Math.hypot(src.vel.x, src.vel.z),
         // Sideways speed in the view's right direction (view right = (cos yaw, 0, -sin yaw)).
-        strafe: THREE.MathUtils.clamp((me.vel.x * Math.cos(this.yaw) - me.vel.z * Math.sin(this.yaw)) / MOVE.walkSpeed, -1, 1),
-        grounded: me.grounded,
-        reload: me.reload,
-        draw: me.draw,
-        alive: me.alive,
+        strafe: THREE.MathUtils.clamp((src.vel.x * Math.cos(srcYaw) - src.vel.z * Math.sin(srcYaw)) / MOVE.walkSpeed, -1, 1),
+        grounded: src.grounded,
+        reload: src.reload,
+        draw: src.draw,
+        alive: watched ? true : me.alive,
+        ammo: src.ammo,
       },
       this.frameMouse[0],
       this.frameMouse[1],
@@ -1060,8 +1098,12 @@ export class ClientGame {
       dt,
     );
     this.plates.update(dt, cam, this.cur, me, window.innerWidth, window.innerHeight, scoped);
+    this.objectiveView.update(dt, this.cur.objectives);
+    this.markers.update(cam, this.cur, me, window.innerWidth, window.innerHeight);
     this.updateHitboxViz(alpha);
     this.updateAssist(dt, me, alpha);
+    this.updateSpeedo(dt, me);
+    this.updateSlideHint(dt, me);
     if (d.minimap && !pending) {
       let n = 0;
       for (const p of this.cur.players) {
@@ -1075,7 +1117,7 @@ export class ClientGame {
         r.yaw = ip.yaw;
       }
       this.radar.length = n;
-      this.minimap.update(dt, { p: me, x: cam.position.x, z: cam.position.z, yaw: this.yaw }, this.radar, this.cur.mode !== "ffa", d.minimapRotate);
+      this.minimap.update(dt, { p: me, x: cam.position.x, z: cam.position.z, yaw: this.yaw }, this.radar, isTeamMode(this.cur.mode), d.minimapRotate);
     }
     this.scoreboard.update(this.input.enabled && this.input.isDown("scoreboard"), this.cur, this.session.localId);
     if (this.resultsShown && this.overlay) {
@@ -1096,6 +1138,33 @@ export class ClientGame {
    * eye, so the aim sent to the sim is re-pointed from the eye at whatever the
    * crosshair ray covers (no parallax miss at short range, no double recoil).
    */
+  /**
+   * The third-person shoulder point beside and above the eye, stopped short of any wall or ceiling on the
+   * way there (it used to be taken as free, so next to a wall the camera started on the far side of it).
+   */
+  private shoulderPivot(eye: THREE.Vector3, right: THREE.Vector3, tp: number, out: THREE.Vector3) {
+    const off = out.copy(right).multiplyScalar(TP_RIGHT * tp);
+    off.y += TP_UP * tp;
+    const len = off.length();
+    if (len < 1e-4) return out.copy(eye);
+    off.divideScalar(len);
+    const hit = this.session.physics.castRay({ x: eye.x, y: eye.y, z: eye.z }, { x: off.x, y: off.y, z: off.z }, len + CAMERA_GAP);
+    const d = hit ? Math.max(0, hit.toi - CAMERA_GAP) : len;
+    return out.multiplyScalar(d).add(eye);
+  }
+
+  /** How far back from the pivot the camera may sit: checked with a small bundle of rays, not one line. */
+  private cameraRoom(pivot: THREE.Vector3, back: THREE.Vector3) {
+    let room = TP_BACK;
+    for (const [dx, dy, dz] of CAMERA_PROBES) {
+      const o = { x: pivot.x + dx, y: pivot.y + dy, z: pivot.z + dz };
+      const hit = this.session.physics.castRay(o, { x: back.x, y: back.y, z: back.z }, TP_BACK + CAMERA_GAP);
+      // A probe starting inside geometry (toi ~0) is ignored: the pivot itself is clear.
+      if (hit && hit.toi > 0.02) room = Math.min(room, Math.max(0, hit.toi - CAMERA_GAP));
+    }
+    return room;
+  }
+
   private thirdPersonCamera(dt: number, ads: number, scoped: boolean) {
     const cam = this.gfx.camera;
     // Aiming down sights (any gun) goes to first person: the sight / scope lines up exactly
@@ -1112,13 +1181,9 @@ export class ClientGame {
     const q = cam.quaternion;
     const fwd = tmpV2.set(0, 0, -1).applyQuaternion(q);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-    const distWant = TP_BACK;
-    const pivot = new THREE.Vector3().copy(eye).addScaledVector(right, TP_RIGHT * tp).add(new THREE.Vector3(0, TP_UP * tp, 0));
-    // Keep the camera in front of walls between the shoulder and its spot.
+    const pivot = this.shoulderPivot(eye, right, tp, new THREE.Vector3());
     const back = new THREE.Vector3().copy(fwd).negate();
-    const hit = this.session.physics.castRay({ x: pivot.x, y: pivot.y, z: pivot.z }, { x: back.x, y: back.y, z: back.z }, distWant + 0.3);
-    const free = hit ? Math.max(0.35, hit.toi - 0.3) : distWant;
-    const target = Math.min(distWant, free) * tp;
+    const target = this.cameraRoom(pivot, back) * tp;
     // Pull in at once (no clipping), ease back out.
     this.tpDist = target < this.tpDist ? target : this.tpDist + (target - this.tpDist) * (1 - Math.exp(-dt * 6));
     cam.position.copy(pivot).addScaledVector(back, this.tpDist);
@@ -1128,6 +1193,7 @@ export class ClientGame {
   private readonly _aimQ = new THREE.Quaternion();
   private readonly _aimDir = new THREE.Vector3();
   private readonly _aimOrigin = new THREE.Vector3();
+  private readonly _aimEye = new THREE.Vector3();
   private readonly _aimRight = new THREE.Vector3();
   private readonly _aimT = new THREE.Vector3();
   private readonly _aimO = { x: 0, y: 0, z: 0 };
@@ -1150,8 +1216,7 @@ export class ClientGame {
     const q = this._aimQ.setFromEuler(this._aimEuler.set(this.pitch + this.viewRecoilP, this.yaw + this.viewRecoilY, 0));
     const fwd = tmpV2.set(0, 0, -1).applyQuaternion(q);
     const right = this._aimRight.set(1, 0, 0).applyQuaternion(q);
-    const origin = this._aimOrigin.set(me.pos.x, eyeY, me.pos.z).addScaledVector(right, TP_RIGHT * tp);
-    origin.y += TP_UP * tp;
+    const origin = this.shoulderPivot(this._aimEye.set(me.pos.x, eyeY, me.pos.z), right, tp, this._aimOrigin);
     origin.addScaledVector(fwd, -this.tpDist);
     const aimDir = this._aimDir.set(0, 0, -1).applyEuler(this._aimEuler.set(this.pitch, this.yaw, 0));
     const o = this._aimO;
@@ -1238,7 +1303,7 @@ export class ClientGame {
       let bestDir: { x: number; y: number; z: number } | null = null;
       for (const p of this.cur.players) {
         if (p.id === me.id || !p.alive || p.pending) continue;
-        if (this.cur.mode !== "ffa" && p.color === me.color) continue;
+        if (isTeamMode(this.cur.mode) && p.color === me.color) continue;
         const ip = this.interpPlayer(p.id, alpha);
         if (!ip) continue;
         const dx = ip.pos.x - cam.position.x;
@@ -1280,7 +1345,7 @@ export class ClientGame {
     for (const p of this.cur.players) {
       if (p.id === this.session.localId || !p.alive) continue;
       // Teammates have nameplates; the crosshair tag is for enemies.
-      if (me && this.cur.mode !== "ffa" && p.color === me.color) continue;
+      if (me && isTeamMode(this.cur.mode) && p.color === me.color) continue;
       const ip = this.interpPlayer(p.id, alpha)!;
       const r = hitTestPose({ x: ip.pos.x, y: ip.pos.y, z: ip.pos.z, crouch: ip.crouch, alive: true, vx: p.vel.x, vz: p.vel.z, slide: p.sliding ? 1 : 0 }, o, dir, best);
       if (r && r.t < best) {
@@ -1308,10 +1373,10 @@ export class ClientGame {
             this.gfx.viewmodel?.onShot();
             this.selfAvatar.onShot();
             from.copy(this.selfAvatar.muzzleWorld);
-            this.audio.shot(e.weapon, null);
+            this.audio.shot(e.weapon, null, (find(lid)?.ads ?? 0) > 0.5);
             if (e.weapon === "lance") this.audio.pump(e.weapon);
-            fx.muzzleFlash(from, e.weapon === "breaker" || e.weapon === "ravager" ? 1.4 : 1, true);
-            fx.muzzleSmoke(from, tmpV2, e.weapon === "breaker" ? 2 : e.weapon === "ravager" ? 1.6 : 0.6);
+            fx.muzzleFlash(from, e.weapon === "breaker" ? 1.4 : 1, true);
+            fx.muzzleSmoke(from, tmpV2, e.weapon === "breaker" ? 2 : 0.6);
             // The double-barrel holds its hulls until it is broken open to reload.
             if (e.weapon !== "breaker") this.queueShell(from, e.weapon, e.weapon === "lance" ? 0.45 : 0, false);
           } else if (local) {
@@ -1319,10 +1384,10 @@ export class ClientGame {
             const vm = this.gfx.viewmodel!;
             vm.onShot();
             vm.muzzleViewSpace(from).applyMatrix4(cam.matrixWorld);
-            this.audio.shot(e.weapon, null);
+            this.audio.shot(e.weapon, null, (find(lid)?.ads ?? 0) > 0.5);
             if (e.weapon === "lance") this.audio.pump(e.weapon);
             fx.muzzleFlash(from, 0.01, true);
-            fx.muzzleSmoke(from, tmpV2, e.weapon === "breaker" ? 2 : e.weapon === "ravager" ? 1.6 : e.weapon === "lance" ? 1.4 : 0.5);
+            fx.muzzleSmoke(from, tmpV2, e.weapon === "breaker" ? 2 : e.weapon === "lance" ? 1.4 : 0.5);
             // Brass leaves the port to the right (pump/bolt guns eject when cycled).
             const port = vm.ejectViewSpace(new THREE.Vector3()).applyMatrix4(cam.matrixWorld);
             if (e.weapon !== "breaker") this.queueShell(port, e.weapon, e.weapon === "lance" ? 0.45 : 0, true);
@@ -1332,23 +1397,23 @@ export class ClientGame {
             this.minimap.ping(e.shooter);
             if (av) from.copy(av.muzzleWorld);
             else from.set(e.origin.x, e.origin.y - 0.2, e.origin.z);
-            fx.muzzleFlash(from, e.weapon === "breaker" || e.weapon === "ravager" ? 1.4 : 1, true);
+            fx.muzzleFlash(from, e.weapon === "breaker" ? 1.4 : 1, true);
             this.audio.shot(e.weapon, e.origin);
             if (av && from.distanceToSquared(cam.position) < 30 * 30) {
               tmpV.set(e.origin.x - from.x, 0, e.origin.z - from.z).normalize().negate();
-              fx.muzzleSmoke(from, tmpV, e.weapon === "breaker" || e.weapon === "ravager" ? 1.5 : 0.4);
+              fx.muzzleSmoke(from, tmpV, e.weapon === "breaker" ? 1.5 : 0.4);
               this.queueShell(from, e.weapon, 0, false);
             }
             this.audio.flyby(e.origin, e.impacts, cam.position);
           }
           const pellets = e.impacts.length;
-          // You don't see your own rounds (impacts + damage numbers show where they land).
-          // Other players: a tracer every other round on rapid-fire guns, two per shotgun blast.
+          // Bullet trails (setting, on by default): every player's rounds, your own included;
+          // a trail every other round on rapid-fire guns, two per shotgun blast.
           let tracerMask = 0;
-          if (!local && this.settings.data.tracers) {
+          if (this.settings.data.tracers) {
             const nShot = (this.shotCount.get(e.shooter) ?? 0) + 1;
             this.shotCount.set(e.shooter, nShot);
-            const rapid = e.weapon === "vanta" || e.weapon === "sting";
+            const rapid = e.weapon === "vanta";
             if (pellets > 3) tracerMask = 1 | (1 << Math.floor(pellets / 2));
             else if (!rapid || nShot % 2 === 1) tracerMask = 1;
           }
@@ -1374,6 +1439,11 @@ export class ClientGame {
           break;
         }
         case "damage":
+          if (e.attacker === lid && e.victim !== lid && e.headshot && this.clock - this.lastHeadshotNotice > 0.35) {
+            // Headshot bonus (career XP), once per volley.
+            this.lastHeadshotNotice = this.clock;
+            this.hud.notice("Headshot", `+${HEADSHOT_XP}`);
+          }
           if (e.attacker === lid && e.victim !== lid) {
             // Online the marker already fired from the predicted impact (predictHitMarker).
             const predictedAt = this.predictedHit.get(e.victim);
@@ -1412,7 +1482,7 @@ export class ClientGame {
           }
           if (e.killer === lid && e.victim !== lid) {
             this.hud.hit("kill");
-            this.audio.kill();
+            this.audio.kill(e.streak, e.headshot);
             const meNow = find(lid);
             const dist = victim && meNow ? Math.hypot(victim.pos.x - meNow.pos.x, victim.pos.y - meNow.pos.y, victim.pos.z - meNow.pos.z) : 0;
             const s = STREAKS[e.streak];
@@ -1422,7 +1492,7 @@ export class ClientGame {
             this.killerId = e.killer;
             const meNow = find(lid);
             const dist = killer && meNow ? Math.hypot(killer.pos.x - meNow.pos.x, killer.pos.y - meNow.pos.y, killer.pos.z - meNow.pos.z) : 0;
-            this.death.show(killer, e.weapon, e.headshot, e.killer === lid, dist);
+            this.death.show(killer, e.weapon, e.headshot, e.killer === lid, dist, meNow?.weapon);
             this.audio.cancelReload();
             this.audio.death();
             this.adsToggled = false;
@@ -1432,13 +1502,35 @@ export class ClientGame {
         case "assist":
           if (e.player === lid) this.hud.notice("Assist", "+50");
           break;
+        case "objective": {
+          const mine = e.player === lid;
+          const who = find(e.player)?.name ?? "";
+          const me = find(lid);
+          const ours = me ? teamIndex(me.color) === e.team : false;
+          if (e.action === "confirm") {
+            if (mine) {
+              this.hud.notice("Kill confirmed", this.cur.mode === "kc" ? "+20" : "+20 points");
+              this.audio.kill(1, false);
+            } else if (e.team >= 0) this.hud.notice(ours ? "Kill confirmed" : "Enemy confirmed a kill", teamName(e.team));
+          } else if (e.action === "deny") {
+            if (mine) this.hud.notice("Kill denied", "+10 points");
+            else if (ours) this.hud.notice("Kill denied", teamName(e.team));
+          } else if (e.action === "capture") this.hud.notice(ours ? "Point captured" : "Enemy captured a point", teamName(e.team));
+          else if (e.action === "taken") this.hud.notice(mine ? "You have the flag" : ours ? "Your team took the flag" : "Your flag was taken", who);
+          else if (e.action === "dropped") this.hud.notice(ours ? "Enemy flag dropped" : "Your flag was dropped");
+          else if (e.action === "returned") this.hud.notice(ours ? "Your flag is back" : "Enemy flag returned");
+          else if (e.action === "captured") {
+            this.hud.notice(mine ? "You captured the flag" : ours ? "Flag captured" : "Enemy captured your flag", `${teamName(e.team)} +1`, true);
+            if (ours) this.audio.kill(2, false);
+          }
+          break;
+        }
         case "spawn":
           if (e.player === lid) {
             this.yaw = e.yaw;
             this.pitch = 0;
             this.viewRecoilP = this.viewRecoilY = 0;
             this.recoilCompP = this.recoilCompY = 0;
-            this.slot = 0;
             this.killerId = null;
             this.adsToggled = this.crouchToggled = this.sprintToggled = false;
             this.death.hide();
@@ -1449,6 +1541,10 @@ export class ClientGame {
         case "reload":
           // Shell-fed guns pass the planned shell count; inserts stop on "reloadend".
           if (e.player === lid) this.audio.reload(e.weapon, WEAPONS[e.weapon].reloadTime, e.shells);
+          else {
+            const p = find(e.player);
+            if (p?.alive) this.audio.remoteReload(p.pos);
+          }
           break;
         case "reloadend":
           if (e.player === lid) this.audio.reloadEnd(e.interrupted);
@@ -1558,6 +1654,8 @@ export class ClientGame {
     this.gfx.thirdPerson = false;
     this.avatars.clear();
     this.plates.dispose();
+    this.markers.dispose();
+    this.objectiveView.dispose();
     this.gfx.effects.clear();
     this.gfx.showViewmodel = false;
     this.root.remove();

@@ -64,6 +64,8 @@ export interface BoxDef {
   /** Rotation quaternion [x, y, z, w]. Identity when omitted. */
   rot?: [number, number, number, number];
   mat: MaterialId;
+  /** Minimap / map-plan footprint of a mesh map: never a collider, never drawn. */
+  plan?: boolean;
   /** Static collider (default true). Decorative trims set false. */
   collide?: boolean;
   /** Shadow casting (default true). */
@@ -166,6 +168,10 @@ export interface MapDef {
   id: string;
   name: string;
   tagline: string;
+  /** Collision triangles of a mesh map (base64: Float32 xyz, Uint32 indices). */
+  mesh?: { positions: string; indices: string };
+  /** Visual model of a mesh map (client public path), rotated +90 degrees about Y like its collision. */
+  model?: string;
   /** Half-extent of the playable square (used for bounds & shadow camera). */
   halfSize: number;
   boxes: BoxDef[];

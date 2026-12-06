@@ -4,6 +4,7 @@ import type { BoxDef, CylinderDef, DecalKind, MapDef, MaterialId } from "@haloge
 import { ambientApply, ambientParsGLSL, ambientUniforms } from "./AmbientField";
 import type { MaterialLibrary, SurfaceDef } from "./Materials";
 import { buildScans } from "./Scans";
+import { MapModels } from "./MapModels";
 
 /** Box geometry whose UVs are scaled to world metres per face. */
 export const worldUvBox = (size: [number, number, number], tile: number): THREE.BufferGeometry => {
@@ -52,6 +53,9 @@ const worldUvCylinder = (c: CylinderDef, tile: number): THREE.BufferGeometry => 
   g.applyMatrix4(new THREE.Matrix4().compose(from.addScaledVector(dir, len / 2), q, new THREE.Vector3(1, 1, 1)));
   return g;
 };
+
+/** Decal kinds kept by the clean map look. */
+const PLAIN_DECALS: ReadonlySet<DecalKind> = new Set<DecalKind>(["line", "arrow"]);
 
 /** Rotates the floor-decal plane to face +Z (wall decals). */
 const STAND_UP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
@@ -114,6 +118,13 @@ export class MapView {
   }
 
   constructor(map: MapDef, mats: MaterialLibrary) {
+    // Mesh maps: the model itself (geometry is shared between loads; only this wrapper is removed).
+    const model = map.model ? MapModels.get(map.model) : null;
+    if (model) {
+      const copy = model.clone();
+      copy.userData.shared = true;
+      this.group.add(copy);
+    }
     const buckets = new Map<string, Bucket>();
     const push = (id: MaterialId, castShadow: boolean | undefined, g: THREE.BufferGeometry) => {
       const surf = mats.get(id);
@@ -166,7 +177,9 @@ export class MapView {
 
   /** Every floor decal in one instanced, alpha-blended draw call. */
   private buildDecals(map: MapDef, mats: MaterialLibrary) {
-    const list = map.decals ?? [];
+    // Clean look (DEADSHOT-style plain maps): only painted guide lines and arrows; no grime,
+    // stains, cracks, puddles, scorch or tyre marks, and no wall stencils.
+    const list = (map.decals ?? []).filter((d) => PLAIN_DECALS.has(d.kind));
     if (!list.length) return;
     const geo = new THREE.PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
@@ -295,6 +308,8 @@ vDecalRough = iDecal.y;`,
   /** Free this view's geometry and its own materials (library materials are shared). */
   dispose(shared: Set<THREE.Material>) {
     this.group.removeFromParent();
+    // Map models stay loaded for the next visit: detach them before releasing the rest.
+    for (const c of [...this.group.children]) if (c.userData.shared) this.group.remove(c);
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();

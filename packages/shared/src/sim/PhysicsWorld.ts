@@ -22,6 +22,16 @@ export interface RayHit {
 
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
+/** `atob` exists in browsers and Node; the shared package compiles without the DOM types. */
+declare const atob: (data: string) => string;
+/** base64 → bytes (browser and Node). */
+const bytes = (b64: string) => {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+};
+
 /** Static map geometry + character-controller helpers (shared by every host). */
 export class PhysicsWorld {
   readonly world: RAPIER.World;
@@ -33,8 +43,14 @@ export class PhysicsWorld {
 
   constructor(readonly map: MapDef) {
     this.world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    if (map.mesh) {
+      const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(bytes(map.mesh.positions).buffer), new Uint32Array(bytes(map.mesh.indices).buffer))
+        .setCollisionGroups(COLLIDE_MAP)
+        .setFriction(0);
+      this.materials.set(this.world.createCollider(desc).handle, "concrete");
+    }
     for (const b of map.boxes) {
-      if (b.collide === false) continue;
+      if (b.collide === false || b.plan) continue;
       const desc = RAPIER.ColliderDesc.cuboid(b.size[0] / 2, b.size[1] / 2, b.size[2] / 2)
         .setTranslation(b.pos[0], b.pos[1], b.pos[2])
         .setCollisionGroups(COLLIDE_MAP)

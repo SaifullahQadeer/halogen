@@ -27,10 +27,9 @@ const snap = (over: Partial<PlayerSnapshot>): PlayerSnapshot => ({
   health: 100,
   respawnIn: 0,
   protectedFor: 0,
-  slot: 0,
   weapon: "vanta",
-  loadout: { primary: "vanta", secondary: "sting" },
-  ammo: [30, 12],
+  loadout: { weapon: "vanta" },
+  ammo: 30,
   fireMode: "auto",
   reload: -1,
   draw: 1,
@@ -42,6 +41,7 @@ const snap = (over: Partial<PlayerSnapshot>): PlayerSnapshot => ({
   deaths: 0,
   assists: 0,
   score: 0,
+  points: 0,
   streak: 0,
   shotsFired: 0,
   shotsHit: 0,
@@ -66,7 +66,7 @@ export const showcase = (gfx: GameRenderer, o: ShowcaseOptions = {}) => {
   const center = new THREE.Vector3(-18, 0.02, 22);
   const right = new THREE.Vector3(-sun.z, 0, sun.x);
   const faceYaw = Math.atan2(-sun.x, -sun.z);
-  const poses = o.poses ?? [{}, { weapon: "lance", ads: 1 }, { weapon: "sting" }];
+  const poses = o.poses ?? [{}, { weapon: "lance", ads: 1 }, { weapon: "hornet" }];
   poses.forEach((pose, i) => {
     const a = createCombatant(`show${i}`, [0x3fe0d0, 0xff6a2b, 0xa78bfa, 0xffd23f][i % 4]);
     gfx.scene.add(a.root);

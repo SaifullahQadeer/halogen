@@ -56,7 +56,7 @@ interface Player {
   /** Aim at this player's (parked) position and fire. */
   fireAt?: string;
 }
-const loadout = { primary: "vanta" as const, secondary: "sting" as const };
+const loadout = { weapon: "vanta" as const };
 const players: Player[] = [];
 const add = async (name: string, room: Room, aims = false) => {
   const session = await NetworkSession.attach(room, loadout);
@@ -91,7 +91,7 @@ const aimCmd = (p: Player, from: { x: number; y: number; z: number }, to: { x: n
     dz = to.z - from.z;
   const yaw = Math.atan2(-dx, -dz);
   p.yaw = yaw;
-  const c = emptyInput(++p.seq, yaw, Math.atan2(dy, Math.hypot(dx, dz)), 0);
+  const c = emptyInput(++p.seq, yaw, Math.atan2(dy, Math.hypot(dx, dz)));
   c.buttons |= Btn.Ads;
   if (t % 12 === 0) c.buttons |= Btn.Fire;
   return c;
@@ -117,7 +117,7 @@ const script = (p: Player, t: number, fire: boolean): InputCommand => {
     if (best) return aimCmd(p, eye, best, t);
   }
   if (t % 90 === 0) p.yaw += p.rng.range(-1.2, 1.2);
-  const c = emptyInput(++p.seq, p.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15, 0);
+  const c = emptyInput(++p.seq, p.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15);
   c.moveZ = t % 240 < 200 ? 1 : 0;
   c.moveX = Math.sin(t / 37) > 0.6 ? 1 : Math.sin(t / 37) < -0.6 ? -1 : 0;
   if (t % 120 < 70 && !fire) c.buttons |= Btn.Sprint;

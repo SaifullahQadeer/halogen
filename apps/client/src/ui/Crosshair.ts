@@ -13,6 +13,12 @@ interface State {
 }
 const states = new WeakMap<HTMLElement, State>();
 
+/** `#rrggbb` + alpha 0-255 → rgba(). */
+const withAlpha = (hex: string, a: number) => {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return Number.isFinite(n) ? `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${(a / 255).toFixed(3)})` : hex;
+};
+
 /** Build a crosshair element; `extraGap` (px) widens it for spread. */
 export const buildCrosshair = (cfg: Cfg, extraGap: number): HTMLElement => {
   const el = h("div", { class: "crosshair" });
@@ -42,14 +48,15 @@ export const applyCrosshair = (el: HTMLElement, cfg: Cfg, extraGap: number) => {
   const ring = cfg.style === "circle";
   // The ring's size is its gap, so it still takes the spread through the variable.
   const gap = Math.round(cfg.gap) + (ring ? extra : 0);
-  const look = `${cfg.color}|${cfg.size}|${cfg.thickness}|${gap}|${cfg.outline}`;
+  const look = `${cfg.color}|${cfg.alpha}|${cfg.size}|${cfg.thickness}|${gap}|${cfg.outlineThickness}|${cfg.outlineAlpha}`;
   if (s.look !== look) {
     s.look = look;
-    el.style.setProperty("--ch-color", cfg.color);
+    el.style.setProperty("--ch-color", withAlpha(cfg.color, cfg.alpha ?? 255));
     el.style.setProperty("--ch-size", `${cfg.size}px`);
     el.style.setProperty("--ch-th", `${cfg.style === "dot" ? Math.max(3, cfg.thickness + 1) : cfg.thickness}px`);
     el.style.setProperty("--ch-gap", `${gap}px`);
-    el.style.setProperty("--ch-outline", cfg.outline ? "0 0 0 1px rgba(0,0,0,0.65)" : "none");
+    const ot = cfg.outlineThickness ?? 1;
+    el.style.setProperty("--ch-outline", ot > 0 ? `0 0 0 ${ot}px rgba(0,0,0,${((cfg.outlineAlpha ?? 166) / 255).toFixed(3)})` : "none");
   }
   if (s.arms.length && s.extra !== extra) {
     s.extra = extra;

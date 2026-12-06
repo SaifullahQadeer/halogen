@@ -36,8 +36,7 @@ describe("head hitbox", () => {
     expect(head(pose({ crouch: 1 })).y - 1).toBeCloseTo(HITBOX.headOffsetCrouch, 6);
   });
 
-  it("runs lower but never shifts sideways or forward with the velocity", () => {
-    expect(RUN_HEAD_FORWARD).toBe(0);
+  it("runs lower and leans the head the way it travels (the clip-driven run pose)", () => {
     for (const [vx, vz] of [
       [0, -7.5],
       [7.5, 0],
@@ -46,8 +45,9 @@ describe("head hitbox", () => {
       [5.3, -5.3],
     ]) {
       const r = head(pose({ vx, vz }));
-      expect(r.x).toBeCloseTo(3, 9);
-      expect(r.z).toBeCloseTo(-2, 9);
+      const v = Math.hypot(vx, vz);
+      expect(r.x).toBeCloseTo(3 + (vx / v) * RUN_HEAD_FORWARD, 6);
+      expect(r.z).toBeCloseTo(-2 + (vz / v) * RUN_HEAD_FORWARD, 6);
       expect(r.y - 1).toBeCloseTo(HITBOX.headOffsetStand - RUN_HEAD_DROP, 6);
     }
   });

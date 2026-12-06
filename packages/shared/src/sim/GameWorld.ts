@@ -1,3 +1,5 @@
+import { isTeamMode, killsScore, MODES, type MatchMode } from "../modes";
+import { Objectives } from "./Objectives";
 import { LAG_HISTORY_SECONDS, MAX_REWIND_TICKS, PENDING_COLOR, PLAYER, TICK_DT, TICK_RATE, TEAM_COLORS, teamIndex } from "../constants";
 import { getMap } from "../maps";
 import type { MapDef } from "../maps/types";
@@ -7,13 +9,12 @@ import {
   type GameEvent,
   type ImpactInfo,
   type InputCommand,
-  type MatchMode,
   type MatchPhase,
   type MatchSettings,
   type PlayerSnapshot,
   type WorldSnapshot,
 } from "../protocol";
-import { falloffScale, isValidLoadout, WEAPONS, type Loadout, type WeaponSlot, type FireMode } from "../weapons";
+import { falloffScale, isValidLoadout, WEAPONS, type Loadout, type FireMode, type WeaponId } from "../weapons";
 import { currentSpread, LagHistory, pelletDirection, traceShot, type HitboxPose } from "./Combat";
 import { simulateMovement, syncCollider } from "./Movement";
 import { PhysicsWorld } from "./PhysicsWorld";
@@ -31,7 +32,7 @@ export const reloadProgress = (p: SimPlayer): number => {
   const sr = w.shellReload;
   if (!sr) return Math.min(1, Math.max(0, 1 - p.reloadTimer / w.reloadTime));
   const phase = Math.min(1, Math.max(0, 1 - p.reloadTimer / sr.perShell));
-  return Math.min(1, (p.weapons[p.slot].ammo + Math.min(phase, 0.999)) / w.magSize);
+  return Math.min(1, (p.gun.ammo + Math.min(phase, 0.999)) / w.magSize);
 };
 
 export interface AddPlayerOptions {
@@ -79,6 +80,8 @@ export class GameWorld {
   winnerId: string | null = null;
   /** Team kill totals [red, blue] (team modes). */
   teamKills: [number, number] = [0, 0];
+  /** Tags, control points and flags of the current mode. */
+  readonly objectives: Objectives;
   private events: GameEvent[] = [];
   /**
    * Damage from shots fired this tick, applied only once every shooter has fired (see `step`):
@@ -98,18 +101,29 @@ export class GameWorld {
     this.map = getMap(settings.mapId);
     this.physics = new PhysicsWorld(this.map);
     this.rng = new Rng(seed);
+    this.objectives = new Objectives({
+      players: this.players,
+      map: this.map,
+      mode: () => this.settings.mode,
+      teamOf: (p) => this.teamOf(p),
+      groundAt: (x, z) => this.physics.groundBelow({ x, y: 1.5, z }, 3),
+      emit: (e) => this.emit(e),
+      score: (team, amount, player) => this.objectiveScore(team, amount, player),
+    });
+    // A world that starts live (offline, quick play) has its objectives from the first tick.
+    this.objectives.reset();
     this.timeLeft = settings.timeLimit;
   }
 
   // ── Roster ──────────────────────────────────────────────────────────
   addPlayer(o: AddPlayerOptions): SimPlayer {
     if (this.players.has(o.id)) throw new Error(`Duplicate player id ${o.id}`);
-    const loadout = isValidLoadout(o.loadout) ? o.loadout : { primary: "vanta" as const, secondary: "sting" as const };
+    const loadout = isValidLoadout(o.loadout) ? o.loadout : { weapon: "vanta" as const };
     const collider = this.physics.createPlayerCollider();
     // Team modes: join the smaller team unless the caller already chose a team colour.
     // Pending players belong to no team until they deploy.
     let color = o.color;
-    if (this.settings.mode === "tdm") {
+    if (isTeamMode(this.settings.mode)) {
       if (o.pending) color = PENDING_COLOR;
       else if (teamIndex(color) < 0) color = TEAM_COLORS[this.smallerTeam()];
     }
@@ -152,7 +166,7 @@ export class GameWorld {
   deploy(id: string, team?: number): boolean {
     const p = this.players.get(id);
     if (!p || !p.pending) return false;
-    if (this.settings.mode === "tdm") p.color = TEAM_COLORS[team === 0 || team === 1 ? team : this.smallerTeam(p)];
+    if (isTeamMode(this.settings.mode)) p.color = TEAM_COLORS[team === 0 || team === 1 ? team : this.smallerTeam(p)];
     p.pending = false;
     this.spawn(p, true);
     return true;
@@ -183,7 +197,7 @@ export class GameWorld {
 
   /** Team index (0 red, 1 blue) in team modes, -1 otherwise. */
   teamOf(p: SimPlayer): number {
-    return this.settings.mode === "tdm" ? teamIndex(p.color) : -1;
+    return isTeamMode(this.settings.mode) ? teamIndex(p.color) : -1;
   }
 
   sameTeam(a: SimPlayer, b: SimPlayer): boolean {
@@ -252,7 +266,7 @@ export class GameWorld {
           active.set(p, { cmd, pressed });
         }
       }
-      if (p.pos.y < -20) this.kill(p, null, p.weapons[p.slot].id, false);
+      if (p.pos.y < -20) this.kill(p, null, p.gun.id, false);
     }
 
     // 2) Record hitboxes for lag compensation.
@@ -273,6 +287,8 @@ export class GameWorld {
     const hits = this.deferred;
     this.deferred = null;
     for (const h of hits) this.applyDamage(h.attacker, h.victim, h.amount, h.head);
+    // 5) Tags, points and flags.
+    if (this.phase === "live") this.objectives.update(dt, this.time);
     const out = this.events;
     this.events = [];
     return out;
@@ -320,10 +336,11 @@ export class GameWorld {
     this.teamKills = [0, 0];
     this.timeLeft = this.settings.timeLimit;
     for (const p of this.players.values()) {
-      p.kills = p.deaths = p.assists = p.score = p.streak = 0;
+      p.kills = p.deaths = p.assists = p.score = p.streak = p.points = 0;
       p.shotsFired = p.shotsHit = p.headshots = 0;
     }
     for (const p of this.players.values()) if (!p.pending) this.spawn(p, true);
+    this.objectives.reset();
     this.emit({ type: "match", phase: "live", winnerId: null });
   }
 
@@ -346,9 +363,10 @@ export class GameWorld {
     this.phase = "waiting";
     this.winnerId = null;
     this.timeLeft = this.settings.timeLimit;
+    this.objectives.clear();
     for (const p of this.players.values()) {
       if (!p.pending) continue;
-      if (this.settings.mode === "tdm") p.color = TEAM_COLORS[this.smallerTeam(p)];
+      if (isTeamMode(this.settings.mode)) p.color = TEAM_COLORS[this.smallerTeam(p)];
       p.pending = false;
     }
     for (const p of this.players.values()) this.spawn(p, true);
@@ -361,7 +379,7 @@ export class GameWorld {
    */
   setTeam(id: string, team: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.pending || this.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return false;
+    if (!p || p.pending || !isTeamMode(this.settings.mode) || (team !== 0 && team !== 1)) return false;
     if (teamIndex(p.color) === team) return false;
     p.color = TEAM_COLORS[team];
     if (this.phase === "waiting") this.spawn(p, true);
@@ -376,13 +394,17 @@ export class GameWorld {
    */
   setMode(mode: MatchMode, ffaColors: readonly number[]) {
     if (mode === this.settings.mode) return;
+    const wasTeam = isTeamMode(this.settings.mode);
     this.settings.mode = mode;
+    this.objectives.clear();
+    // Two team modes (or two free-for-all modes) keep everyone where they are.
+    if (wasTeam === isTeamMode(mode)) return;
     let i = 0;
     const n = [0, 0];
     for (const p of this.players.values()) {
-      if (p.pending && mode === "tdm") {
+      if (p.pending && isTeamMode(mode)) {
         p.color = PENDING_COLOR;
-      } else if (mode === "tdm") {
+      } else if (isTeamMode(mode)) {
         const t = n[0] <= n[1] ? 0 : 1;
         p.color = TEAM_COLORS[t];
         n[t]++;
@@ -402,19 +424,8 @@ export class GameWorld {
 
   // ── Weapons ─────────────────────────────────────────────────────────
   private updateWeapons(p: SimPlayer, cmd: InputCommand, pressed: number, dt: number) {
-    // Switching.
-    const reqSlot = (cmd.slot === 1 ? 1 : 0) as WeaponSlot;
-    if (reqSlot !== p.slot) {
-      p.slot = reqSlot;
-      p.drawTimer = p.weapon.drawTime;
-      p.reloadTimer = -1;
-      p.bloom = 0;
-      p.burstLeft = 0;
-      p.sprayIndex = 0;
-      p.fireBuffer = 0;
-    }
     const w = p.weapon;
-    const rt = p.weapons[p.slot];
+    const rt = p.gun;
     const shell = w.shellReload;
     p.cooldown = Math.max(-dt, p.cooldown - dt);
     p.drawTimer = Math.max(0, p.drawTimer - dt);
@@ -517,7 +528,7 @@ export class GameWorld {
 
   private fire(p: SimPlayer, cmd: InputCommand, mode: FireMode) {
     const w = p.weapon;
-    const rt = p.weapons[p.slot];
+    const rt = p.gun;
     let interval = w.fireInterval;
     if (mode === "burst" && p.burstLeft > 0) {
       p.burstLeft--;
@@ -634,10 +645,10 @@ export class GameWorld {
       health: Math.max(0, victim.health),
       from: attacker.eye(),
     });
-    if (victim.health <= 0) this.kill(victim, attacker, attacker.weapons[attacker.slot].id, headshot);
+    if (victim.health <= 0) this.kill(victim, attacker, attacker.gun.id, headshot);
   }
 
-  private kill(victim: SimPlayer, killer: SimPlayer | null, weapon: SimPlayer["weapons"][0]["id"], headshot: boolean) {
+  private kill(victim: SimPlayer, killer: SimPlayer | null, weapon: WeaponId, headshot: boolean) {
     victim.alive = false;
     victim.health = 0;
     // Lobby falls (the only way to die while waiting) don't count.
@@ -655,7 +666,7 @@ export class GameWorld {
       killer.kills++;
       killer.streak++;
       const team = this.teamOf(killer);
-      if (team >= 0) this.teamKills[team]++;
+      if (team >= 0 && killsScore(this.settings.mode)) this.teamKills[team]++;
       killer.score += SCORE_KILL + (headshot ? SCORE_HEADSHOT_BONUS : 0);
     }
     for (const [aid, rec] of victim.damageLog) {
@@ -676,15 +687,37 @@ export class GameWorld {
       headshot,
       streak: killer && killer !== victim ? killer.streak : 0,
     });
-    if (killer && killer !== victim) {
+    // Tags drop, flags fall (also for a fall out of the arena).
+    if (this.phase === "live") this.objectives.onDeath(victim, this.time);
+    if (killer && killer !== victim && killsScore(this.settings.mode)) {
       const team = this.teamOf(killer);
       if (team >= 0 ? this.teamKills[team] >= this.settings.killLimit : killer.kills >= this.settings.killLimit) this.endMatch(team >= 0 ? this.leader() : killer);
     }
   }
 
+  /** Score from an objective: a team's total (team modes) and the player's own points; ends the match at the limit. */
+  private objectiveScore(team: number, amount: number, player: SimPlayer | null) {
+    if (this.phase !== "live") return;
+    if (team === 0 || team === 1) this.teamKills[team] += amount;
+    if (player) {
+      player.points += amount;
+      player.score += amount * 5;
+    }
+    const info = MODES[this.settings.mode];
+    const limit = info.limit(this.settings.killLimit);
+    if (info.team) {
+      if (Math.max(this.teamKills[0], this.teamKills[1]) >= limit) this.endMatch(this.leader());
+    } else if (player && player.points >= limit) this.endMatch(player);
+  }
+
+  /** A useful place for a bot to head for in objective modes (null: just roam). */
+  objectiveGoalFor(p: SimPlayer): Vec3 | null {
+    return this.objectives.goalFor(p);
+  }
+
   /** `home`: team modes pick only spawns on the team's own side (lobby, match start). */
   private spawn(p: SimPlayer, home = false) {
-    for (const w of p.weapons) w.ammo = WEAPONS[w.id].magSize;
+    p.gun.ammo = WEAPONS[p.gun.id].magSize;
     const s = this.pickSpawn(p, home || this.phase === "waiting");
     p.pos = { ...s.pos };
     p.vel = vec3();
@@ -698,7 +731,6 @@ export class GameWorld {
     p.alive = true;
     p.health = PLAYER.maxHealth;
     p.protectedFor = PLAYER.spawnProtection;
-    p.slot = 0;
     p.drawTimer = p.weapon.drawTime * 0.6;
     p.reloadTimer = -1;
     p.cooldown = 0;
@@ -765,10 +797,12 @@ export class GameWorld {
   leader(): SimPlayer | null {
     let best: SimPlayer | null = null;
     // Team modes: the top scorer of the leading team.
-    const lead = this.settings.mode === "tdm" ? (this.teamKills[0] >= this.teamKills[1] ? 0 : 1) : -1;
+    const lead = isTeamMode(this.settings.mode) ? (this.teamKills[0] >= this.teamKills[1] ? 0 : 1) : -1;
+    const byKills = MODES[this.settings.mode].kind === "kills";
+    const rank = (p: SimPlayer) => (byKills ? p.kills : p.points * 1000 + p.kills);
     for (const p of this.players.values()) {
       if (p.pending || (lead >= 0 && this.teamOf(p) !== lead)) continue;
-      if (!best || p.kills > best.kills || (p.kills === best.kills && p.score > best.score)) best = p;
+      if (!best || rank(p) > rank(best) || (rank(p) === rank(best) && p.score > best.score)) best = p;
     }
     return best;
   }
@@ -801,11 +835,10 @@ export class GameWorld {
       health: p.health,
       respawnIn: p.alive ? 0 : Math.max(0, p.respawnTimer),
       protectedFor: p.protectedFor,
-      slot: p.slot,
       weapon: w.id,
       loadout: { ...p.loadout },
-      ammo: [p.weapons[0].ammo, p.weapons[1].ammo],
-      fireMode: w.fireModes[p.weapons[p.slot].mode] ?? w.fireModes[0],
+      ammo: p.gun.ammo,
+      fireMode: w.fireModes[p.gun.mode] ?? w.fireModes[0],
       reload: reloadProgress(p),
       draw: w.drawTime > 0 ? 1 - p.drawTimer / w.drawTime : 1,
       ads: p.ads,
@@ -816,6 +849,7 @@ export class GameWorld {
       deaths: p.deaths,
       assists: p.assists,
       score: p.score,
+      points: p.points,
       streak: p.streak,
       shotsFired: p.shotsFired,
       shotsHit: p.shotsHit,
@@ -830,11 +864,12 @@ export class GameWorld {
       time: this.time,
       phase: this.phase,
       timeLeft: this.timeLeft,
-      killLimit: this.settings.killLimit,
+      killLimit: MODES[this.settings.mode].limit(this.settings.killLimit),
       winnerId: this.winnerId,
       mode: this.settings.mode,
       teamScores: [this.teamKills[0], this.teamKills[1]],
       players: [...this.players.values()].map((p) => this.snapshotPlayer(p)),
+      objectives: this.objectives.snapshot(),
     };
   }
 

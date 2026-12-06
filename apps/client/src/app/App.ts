@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import type { Room } from "@colyseus/sdk";
-import { getMap, initPhysics, type MapDef, type MatchSettings, MAPS, TEAM_COLORS } from "@halogen/shared";
+import { getMap, initPhysics, type MapDef, type MatchSettings, MAPS, TEAM_COLORS, isTeamMode } from "@halogen/shared";
 import { MenuStage } from "./MenuStage";
 import { VersionCheck } from "./VersionCheck";
 import { AudioEngine } from "../audio/AudioEngine";
+import { MoveTuning } from "../core/MoveTuning";
+import { MapModels } from "../render/MapModels";
+import { FpRig } from "../render/FpRig";
 import { Input } from "../core/Input";
 import { Settings } from "../core/Settings";
 import { ClientGame } from "../game/ClientGame";
@@ -94,13 +97,13 @@ export class App {
       await this.gfx.materials.tex.preloadPhotos((f) => {
         bar.style.width = `${Math.round((0.4 + f * 0.1) * 100)}%`;
       });
-      await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load()]);
+      await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
       GunLibrary.applyFinishes(this.settings.data.gunFinish);
       await progress(0.5, "Generating materials & map");
-      if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "kiln"));
+      if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "arena"));
       this.map = getMap(this.settings.data.match.mapId);
       this.gfx.loadMap(this.map);
-      this.gfx.setQuality(this.settings.data.quality, this.settings.data.renderScale, this.settings.data.dynamicResolution);
+      this.gfx.setQuality(this.settings.data.quality, this.settings.data.renderScale, this.settings.data.dynamicResolution, this.settings.data.antiAliasing);
       await progress(0.75, "Compiling shaders");
       // Warm every shader/texture (incl. a sample combatant) so nothing compiles mid-fight.
       // Rigged operators (Mixamo GLBs) when installed; the procedural ones otherwise.
@@ -237,7 +240,7 @@ export class App {
 
   private applySettings() {
     const d = this.settings.data;
-    this.gfx.setQuality(d.quality, d.renderScale, d.dynamicResolution);
+    this.gfx.setQuality(d.quality, d.renderScale, d.dynamicResolution, d.antiAliasing);
     this.audio.setVolumes(d.masterVolume, d.sfxVolume, d.ambienceVolume);
     GunLibrary.applyFinishes(d.gunFinish);
   }
@@ -246,13 +249,13 @@ export class App {
   private installUiSounds() {
     let lastHover: Element | null = null;
     this.ui.addEventListener("pointerover", (e) => {
-      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap");
+      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap, .ds-nav button, .ds-btn, .ds-key:not(:disabled)");
       if (t && t !== lastHover) this.audio.ui("hover");
       lastHover = t;
     });
     this.ui.addEventListener("pointerdown", (e) => {
       this.audio.unlock();
-      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap, .switch, .swatch");
+      const t = (e.target as Element).closest(".btn, .nav-item, .weapon-card, .segmented button, .keycap, .switch, .swatch, .ds-nav button, .ds-btn, .ds-key:not(:disabled), .ds-clear:not(:disabled), .ds-toggle:not(:disabled)");
       if (t) this.audio.ui("click");
     });
   }
@@ -264,7 +267,7 @@ export class App {
   private syncStage() {
     if (!this.stage) return;
     const d = this.settings.data;
-    this.stage.setLook(d.lobbyGun || d.loadout.primary, d.match.mode === "tdm" ? TEAM_COLORS[0] : 0x3fe0d0);
+    this.stage.setLook(d.lobbyGun || d.loadout.weapon, isTeamMode(d.match.mode) ? TEAM_COLORS[0] : 0x3fe0d0);
   }
 
   private showMenu(section: Section = "play") {
@@ -275,7 +278,7 @@ export class App {
     this.state = "menu";
     this.gfx.showViewmodel = false;
     this.stage ??= new MenuStage(this.gfx, TEAM_COLORS[0]);
-    this.stage.setMap(this.map);
+    this.stage.setStudio();
     this.syncStage();
     this.stageUnsub ??= this.settings.onChange(() => this.syncStage());
     this.menu = new MainMenu(
@@ -321,7 +324,6 @@ export class App {
     await nextFrame();
     this.map = next;
     this.gfx.loadMap(next);
-    this.stage?.setMap(next);
     this.applySettings();
     await this.gfx.warmup(this.warmAvatars.map((a) => a.root));
     overlay.remove();
@@ -346,6 +348,7 @@ export class App {
         return;
       }
     }
+    MoveTuning.apply(false);
     this.runSession(new LocalSession(match, name, this.settings.data.loadout));
   }
 
@@ -354,6 +357,8 @@ export class App {
     this.audio.unlock();
     let session: NetworkSession | null = null;
     try {
+      // Online prediction must match the server: shipped movement values only.
+      MoveTuning.apply(true);
       session = await NetworkSession.attach(room, this.settings.data.loadout);
       await this.switchMap(session.map.id);
       this.runSession(session);

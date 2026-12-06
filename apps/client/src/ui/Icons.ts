@@ -13,7 +13,6 @@ const PATHS: Record<string, string> = {
   crown: '<path d="m4 8 4 3.5L12 5l4 6.5L20 8l-1.6 10H5.6Z"/>',
   play: '<path d="M7 4.5v15l12-7.5Z" fill="currentColor" stroke="none"/>',
   users: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.7-3.3 2.8-5 5.5-5s4.8 1.7 5.5 5"/><path d="M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.3c1.6.6 2.7 2.2 3 4.7"/>',
-  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   bots: '<rect x="5" y="8" width="14" height="10" rx="2.5"/><path d="M12 4.5V8M9 12.5h.01M15 12.5h.01M9.5 15.5h5"/>',
 };
 

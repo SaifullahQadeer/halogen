@@ -5,8 +5,6 @@ import {
   DEFAULT_MATCH,
   GameWorld,
   initPhysics,
-  KILN,
-  DEPOT,
   MOVE,
   PENDING_COLOR,
   PLAYER,
@@ -19,13 +17,14 @@ import {
   currentSpread,
   TICK_DT,
   isValidLoadout,
-  SECONDARY_WEAPONS,
-  PRIMARY_WEAPONS,
+  LOADOUT_WEAPONS,
   type GameEvent,
   type InputCommand,
   type SimPlayer,
   type WeaponId,
 } from "../src";
+import { KILN } from "./fixtures/kiln";
+import { DEPOT } from "./fixtures/depot";
 import { asPumpGun } from "./pump";
 
 beforeAll(async () => {
@@ -34,8 +33,8 @@ beforeAll(async () => {
 
 const newWorld = () => new GameWorld({ ...DEFAULT_MATCH, timeLimit: 0, killLimit: 999 }, 42);
 
-const addHuman = (w: GameWorld, id: string, primary: WeaponId = "vanta") =>
-  w.addPlayer({ id, name: id, isBot: false, loadout: { primary, secondary: "sting" }, color: PLAYER_COLORS[0] });
+const addHuman = (w: GameWorld, id: string, weapon: WeaponId = "vanta") =>
+  w.addPlayer({ id, name: id, isBot: false, loadout: { weapon }, color: PLAYER_COLORS[0] });
 
 /** Teleport helper (feet position) that also resets kinematic state. */
 const place = (p: SimPlayer, x: number, y: number, z: number, yaw = 0) => {
@@ -53,7 +52,7 @@ const run = (w: GameWorld, ticks: number, cmds: (tick: number) => Record<string,
     const m = new Map<string, InputCommand>();
     const given = cmds(i);
     for (const p of w.players.values()) {
-      m.set(p.id, { ...emptyInput(i + 1, p.yaw, p.pitch, p.slot), ...(given[p.id] ?? {}) });
+      m.set(p.id, { ...emptyInput(i + 1, p.yaw, p.pitch), ...(given[p.id] ?? {}) });
     }
     events.push(...w.step(m));
   }
@@ -310,7 +309,7 @@ describe("combat", () => {
     expect(ev.filter((e) => e.type === "shot").length).toBe(WEAPONS.vanta.magSize);
     expect(ev.some((e) => e.type === "reload")).toBe(true);
     run(w, Math.ceil(WEAPONS.vanta.reloadTime * TICK_RATE) + 2, () => ({}));
-    expect(a.weapons[0].ammo).toBe(WEAPONS.vanta.magSize);
+    expect(a.gun.ammo).toBe(WEAPONS.vanta.magSize);
   });
 
   it("fire selector cycles auto → burst → semi and each mode fires correctly", () => {
@@ -327,11 +326,11 @@ describe("combat", () => {
     run(w, 40, () => ({}));
     // Semi: one pull, one round, however long it is held.
     run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.FireMode : 0 } }));
-    expect(a.weapons[0].mode).toBe(2);
+    expect(a.gun.mode).toBe(2);
     expect(shots(run(w, 40, hold))).toBe(1);
     // Wraps back to auto.
     run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.FireMode : 0 } }));
-    expect(a.weapons[0].mode).toBe(0);
+    expect(a.gun.mode).toBe(0);
   });
 
   it("full-auto cadence is perfectly even (whole-tick fire intervals)", () => {
@@ -356,7 +355,7 @@ describe("combat", () => {
     run(w, 120, () => ({})); // full recovery, spray resets
     expect(Math.abs(a.recoilYaw)).toBeLessThan(1e-3);
     expect(a.sprayIndex).toBe(0);
-    a.weapons[0].ammo = WEAPONS.vanta.magSize;
+    a.gun.ammo = WEAPONS.vanta.magSize;
     const second = spray();
     // Same pattern both times (only a small random part differs).
     expect(Math.abs(first - second)).toBeLessThan(WEAPONS.vanta.recoil.yaw * 1.5);
@@ -364,14 +363,13 @@ describe("combat", () => {
     expect(a.recoilPitch).toBeLessThan(WEAPONS.vanta.recoil.max * 0.8);
   });
 
-  it("switching weapons enforces draw time", () => {
+  it("a freshly drawn gun can't fire until its draw time is up", () => {
     const { w, a } = duel();
-    run(w, 1, () => ({ a: { slot: 1 } }));
-    expect(a.slot).toBe(1);
-    const early = run(w, 3, (t) => ({ a: { slot: 1, buttons: t === 1 ? Btn.Fire : 0, yaw: Math.PI } }));
+    a.drawTimer = WEAPONS.vanta.drawTime;
+    const early = run(w, 3, (t) => ({ a: { buttons: t === 1 ? Btn.Fire : 0, yaw: Math.PI } }));
     expect(early.some((e) => e.type === "shot")).toBe(false);
-    run(w, Math.ceil(WEAPONS.sting.drawTime * TICK_RATE), () => ({ a: { slot: 1 } }));
-    const ev = run(w, 2, (t) => ({ a: { slot: 1, buttons: t === 0 ? Btn.Fire : 0, yaw: Math.PI } }));
+    run(w, Math.ceil(WEAPONS.vanta.drawTime * TICK_RATE), () => ({}));
+    const ev = run(w, 2, (t) => ({ a: { buttons: t === 0 ? Btn.Fire : 0, yaw: Math.PI } }));
     expect(ev.filter((e) => e.type === "shot").length).toBe(1);
   });
 
@@ -524,7 +522,7 @@ describe("pre-match lobby (phase waiting)", () => {
     place(b, -2, 0.1, -6, 0);
     const ev = run(w, 90, () => ({ a: { buttons: Btn.Fire }, b: { buttons: Btn.Fire, moveZ: 1 } }));
     expect(ev.some((e) => e.type === "shot" || e.type === "damage" || e.type === "dryfire")).toBe(false);
-    expect(a.weapons[0].ammo).toBe(WEAPONS.vanta.magSize);
+    expect(a.gun.ammo).toBe(WEAPONS.vanta.magSize);
     expect(a.shotsFired).toBe(0);
     expect(w.timeLeft).toBe(60);
     b.protectedFor = 0;
@@ -616,7 +614,7 @@ describe("pre-match lobby (phase waiting)", () => {
 describe("pending players (joined a live match, picking a team)", () => {
   const tdmWorld = () => new GameWorld({ ...DEFAULT_MATCH, mode: "tdm", timeLimit: 0, killLimit: 99 }, 13);
   const addPending = (w: GameWorld, id: string) =>
-    w.addPlayer({ id, name: id, isBot: false, loadout: { primary: "vanta", secondary: "sting" }, color: PLAYER_COLORS[2], pending: true });
+    w.addPlayer({ id, name: id, isBot: false, loadout: { weapon: "vanta" }, color: PLAYER_COLORS[2], pending: true });
   /** KILN: red holds the west half (x < -2), blue the east (x > 2). */
   const onHomeSide = (w: GameWorld, p: SimPlayer) => (w.teamOf(p) === 0 ? p.pos.x < -2 : p.pos.x > 2);
 
@@ -772,45 +770,41 @@ describe("running smoothness", () => {
 });
 
 describe("weapon lineup", () => {
-  it("small guns and big guns: consistent capacities and valid loadouts", () => {
-    // Magazine capacity by class: double-barrel 2, sniper 10, combat shotgun 16, pistol 20, SMGs 40, rifle 50.
+  it("consistent capacities and valid loadouts", () => {
+    // Magazine capacity (DEADSHOT where it has the class): double-barrel 2, sniper 3, SMGs 40, rifle 30.
     expect(WEAPONS.breaker.magSize).toBe(2);
-    expect(WEAPONS.lance.magSize).toBe(10);
-    expect(WEAPONS.ravager.magSize).toBe(16);
-    expect(WEAPONS.sting.magSize).toBe(20);
+    expect(WEAPONS.lance.magSize).toBe(3);
     expect(WEAPONS.hornet.magSize).toBe(40);
     expect(WEAPONS.mp40.magSize).toBe(40);
-    expect(WEAPONS.vanta.magSize).toBe(50);
-    // Small guns sit in the sidearm slot and are smaller magazines than the rifle; big guns are primaries.
-    for (const id of SECONDARY_WEAPONS) expect(WEAPONS[id].slot).toBe(1);
-    for (const id of PRIMARY_WEAPONS) expect(WEAPONS[id].slot).toBe(0);
-    expect(SECONDARY_WEAPONS).toEqual(["sting", "hornet", "mp40"]);
-    for (const primary of PRIMARY_WEAPONS) for (const secondary of SECONDARY_WEAPONS) expect(isValidLoadout({ primary, secondary })).toBe(true);
-    // Wire index = key order: new guns are only ever appended.
-    expect(Object.keys(WEAPONS)).toEqual(["vanta", "breaker", "lance", "sting", "ravager", "hornet", "mp40"]);
-    // The SMG shoots faster than the pistol and the rifle, but each round is weaker than the rifle's.
+    expect(WEAPONS.vanta.magSize).toBe(30);
+    // A player carries one gun: any of the five is a valid pick, anything else is not.
+    expect(LOADOUT_WEAPONS).toEqual(["hornet", "mp40", "vanta", "breaker", "lance"]);
+    for (const weapon of LOADOUT_WEAPONS) expect(isValidLoadout({ weapon })).toBe(true);
+    expect(isValidLoadout({ weapon: "sting" as WeaponId })).toBe(false);
+    expect(isValidLoadout(undefined)).toBe(false);
+    // Wire index = key order.
+    expect(Object.keys(WEAPONS)).toEqual(["vanta", "breaker", "lance", "hornet", "mp40"]);
+    // The SMG shoots faster than the rifle; its headshot is weaker than the rifle's.
     expect(WEAPONS.hornet.fireInterval).toBeLessThan(WEAPONS.vanta.fireInterval);
-    expect(WEAPONS.hornet.damage).toBeLessThan(WEAPONS.vanta.damage);
-    expect(WEAPONS.hornet.damage).toBeLessThan(WEAPONS.sting.damage);
+    expect(WEAPONS.hornet.damage * WEAPONS.hornet.headMultiplier).toBeLessThan(WEAPONS.vanta.damage * WEAPONS.vanta.headMultiplier);
   });
 
-  it("damage tiers: the SMGs trade rate for punch and every gun kills in a sensible number of body shots", () => {
+  it("damage tiers: quick body kills, headshots worth double on the automatics, DEADSHOT sniper and double-barrel", () => {
     const body = (id: WeaponId) => Math.ceil(PLAYER.maxHealth / (WEAPONS[id].damage * WEAPONS[id].pellets));
-    // Time to kill (s) with body shots at point blank = (shots - 1) x fire interval.
-    const ttk = (id: WeaponId) => (body(id) - 1) * WEAPONS[id].fireInterval;
-    expect(body("vanta")).toBe(3);
-    expect(body("hornet")).toBe(5);
+    const head = (id: WeaponId) => Math.ceil(PLAYER.maxHealth / (Math.round(WEAPONS[id].damage * WEAPONS[id].headMultiplier) * WEAPONS[id].pellets));
+    // Body / head: rifle 25 / 50, SMG 20 / 40; DEADSHOT wiki: sniper 80 / 100, shotgun 13 x 10 / 24.
+    expect([WEAPONS.vanta.damage, Math.round(WEAPONS.vanta.damage * WEAPONS.vanta.headMultiplier)]).toEqual([25, 50]);
+    expect([WEAPONS.hornet.damage, Math.round(WEAPONS.hornet.damage * WEAPONS.hornet.headMultiplier)]).toEqual([20, 40]);
+    expect([WEAPONS.lance.damage, Math.round(WEAPONS.lance.damage * WEAPONS.lance.headMultiplier)]).toEqual([80, 100]);
+    expect([WEAPONS.breaker.damage, Math.round(WEAPONS.breaker.damage * WEAPONS.breaker.headMultiplier), WEAPONS.breaker.pellets]).toEqual([10, 24, 13]);
+    expect([body("vanta"), head("vanta")]).toEqual([4, 2]);
+    expect([body("hornet"), head("hornet")]).toEqual([5, 3]);
+    expect([body("lance"), head("lance")]).toEqual([2, 1]);
     expect(body("mp40")).toBe(4);
-    expect(body("sting")).toBe(4);
-    expect(body("lance")).toBe(1);
     // The MP40 hits harder per round than the Hornet, fires slower, and keeps its damage further out.
     expect(WEAPONS.mp40.damage).toBeGreaterThan(WEAPONS.hornet.damage);
     expect(WEAPONS.mp40.fireInterval).toBeGreaterThan(WEAPONS.hornet.fireInterval);
     expect(WEAPONS.mp40.minDamageScale).toBeGreaterThan(WEAPONS.hornet.minDamageScale);
-    // Sidearm tiers: the Hornet kills fastest up close, then the MP40, then the pistol; the rifle beats them all.
-    expect(ttk("hornet")).toBeLessThan(ttk("mp40"));
-    expect(ttk("mp40")).toBeLessThan(ttk("sting"));
-    expect(ttk("vanta")).toBeLessThan(ttk("hornet"));
   });
 });
 
@@ -839,11 +833,11 @@ describe("shotguns", () => {
   };
 
   it("every weapon fires exactly magSize rounds per magazine, however fast you click", () => {
-    for (const id of ["breaker", "ravager", "vanta", "lance"] as WeaponId[]) {
+    for (const id of ["breaker", "vanta", "lance"] as WeaponId[]) {
       for (const period of [5, 13, 30]) {
         const { w, a } = range(id);
         const semi = WEAPONS[id].fireModes.indexOf("semi");
-        a.weapons[0].mode = semi;
+        a.gun.mode = semi;
         const ticks = WEAPONS[id].magSize * (T(WEAPONS[id].fireInterval) + period) + 30;
         const { shotTicks, reloadAt } = spam(w, period, ticks);
         expect(shotTicks.length, `${id} clicking every ${period} ticks`).toBe(WEAPONS[id].magSize);
@@ -852,18 +846,18 @@ describe("shotguns", () => {
     }
   });
 
-  it("small guns in the sidearm slot fire exactly magSize rounds per magazine", () => {
-    for (const id of ["sting", "hornet", "mp40"] as WeaponId[]) {
+  it("the SMGs fire exactly magSize rounds per magazine", () => {
+    for (const id of ["hornet", "mp40"] as WeaponId[]) {
       for (const period of [5, 13, 30]) {
         const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", timeLimit: 0, killLimit: 999 }, 42);
-        const a = w.addPlayer({ id: "a", name: "a", isBot: false, loadout: { primary: "vanta", secondary: id }, color: PLAYER_COLORS[0] });
-        expect(a.weapons[1].id).toBe(id);
+        const a = w.addPlayer({ id: "a", name: "a", isBot: false, loadout: { weapon: id }, color: PLAYER_COLORS[0] });
+        expect(a.gun.id).toBe(id);
         place(a, -14, 0.05, 24, 0);
         let seq = 0;
-        const step = (buttons: number) => w.step(new Map([["a", { ...emptyInput(++seq, Math.PI, 0.5, 0), slot: 1, buttons }]]));
+        const step = (buttons: number) => w.step(new Map([["a", { ...emptyInput(++seq, Math.PI, 0.5), buttons }]]));
         for (let t = 0; t < 60; t++) step(0);
         a.drawTimer = 0;
-        a.weapons[1].mode = WEAPONS[id].fireModes.indexOf("semi");
+        a.gun.mode = WEAPONS[id].fireModes.indexOf("semi");
         let fired = 0;
         let reloaded = false;
         const ticks = WEAPONS[id].magSize * (Math.round(WEAPONS[id].fireInterval * TICK_RATE) + period) + 30;
@@ -872,7 +866,6 @@ describe("shotguns", () => {
           fired += shots(ev);
           reloaded = ev.some((e) => e.type === "reload");
         }
-        expect(a.slot).toBe(1);
         expect(fired, `${id} clicking every ${period} ticks`).toBe(WEAPONS[id].magSize);
         expect(reloaded, `${id} auto-reloads when empty`).toBe(true);
       }
@@ -909,7 +902,7 @@ describe("shotguns", () => {
     expect(sr).toBeDefined();
     const mag = WEAPONS.breaker.magSize;
     const { w, a } = range("breaker");
-    const rt = a.weapons[0];
+    const rt = a.gun;
     rt.ammo = 2;
     // Full reload from 2/7: one shell per step, then ready.
     const ev = run(w, 1, () => ({ a: { buttons: Btn.Reload } }));
@@ -966,7 +959,7 @@ describe("shotguns", () => {
   }));
 
   it("pellets follow a fixed pattern (one slot per pellet, inside the cone)", () => {
-    for (const id of ["breaker", "ravager"] as WeaponId[]) {
+    for (const id of ["breaker"] as WeaponId[]) {
       const def = WEAPONS[id];
       expect(def.pelletPattern?.length, id).toBe(def.pellets);
       for (const [x, y] of def.pelletPattern!) expect(Math.hypot(x, y)).toBeLessThanOrEqual(1);
@@ -1000,27 +993,15 @@ describe("shotguns", () => {
 
   it("damage per shot at 2 m / 8 m / 20 m: strong up close, sharp falloff, no long one-shots", { timeout: 60000 }, () => {
     const hp = PLAYER.maxHealth;
-    // Breaker: a shell hurts (most of a player's health up close) but never kills alone, at any range;
-    // both barrels kill up close, and at 20 m a shell is a poke.
+    // Breaker (DEADSHOT's double-barrel): one shell kills at point blank, not at mid range;
+    // at 20 m a shell is a poke.
     const brk2 = shotDamage("breaker", 2, false);
-    expect(brk2.max, "breaker 2 m never a one-shot").toBeLessThan(hp);
+    expect(brk2.max, "breaker 2 m one-shot").toBeGreaterThanOrEqual(hp);
     expect(brk2.avg, "breaker 2 m takes most of the health").toBeGreaterThanOrEqual(hp * 0.6);
-    expect(brk2.avg * 2, "breaker 2 m both barrels").toBeGreaterThanOrEqual(hp);
     for (const ads of [false, true]) {
-      expect(shotDamage("breaker", 5, ads).max, `breaker 5 m ads=${ads}`).toBeLessThan(hp);
       expect(shotDamage("breaker", 8, ads).max, `breaker 8 m ads=${ads}`).toBeLessThan(hp);
       expect(shotDamage("breaker", 20, ads).max, `breaker 20 m ads=${ads}`).toBeLessThan(15);
     }
-    // Ravager: weaker per shot (never a one-shot, three shots up close) but a faster, bigger magazine.
-    const rav2 = shotDamage("ravager", 2, false);
-    expect(rav2.max).toBeLessThan(hp);
-    expect(rav2.avg * 2).toBeLessThan(hp);
-    expect(rav2.avg * 3).toBeGreaterThanOrEqual(hp);
-    expect(shotDamage("ravager", 8, false).avg).toBeLessThan(shotDamage("breaker", 8, false).avg);
-    expect(shotDamage("ravager", 20, false).max).toBeLessThan(10);
-    // The Ravager trades per-shot power for capacity: more rounds, softer each.
-    expect(WEAPONS.ravager.magSize).toBeGreaterThan(WEAPONS.breaker.magSize);
-    expect(WEAPONS.ravager.damage * WEAPONS.ravager.pellets).toBeLessThan(WEAPONS.breaker.damage * WEAPONS.breaker.pellets);
     // The rifle's damage is flat across all of these ranges.
     expect(shotDamage("vanta", 2, false, 1).avg).toBe(WEAPONS.vanta.damage);
     expect(shotDamage("vanta", 20, false, 1).avg).toBe(WEAPONS.vanta.damage);

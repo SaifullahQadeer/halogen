@@ -20,19 +20,23 @@ const fragmentShader = /* glsl */ `
   uniform float uExposure, uTime, uDamage, uLowHealth, uSharpen;
   varying vec2 vUv;
 
-  vec3 RRTAndODTFit(vec3 v) {
-    vec3 a = v * (v + 0.0245786) - 0.000090537;
-    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return a / b;
+  // Khronos PBR Neutral: keeps surface colours as authored (ACES pushed contrast and saturation).
+  vec3 neutral(vec3 color) {
+    const float startCompression = 0.76;
+    const float desaturation = 0.15;
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression) return color;
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(color, vec3(newPeak), g);
   }
   vec3 toneMap(vec3 color) {
-    const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-    const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-    color *= uExposure / 0.6;
-    color = ACESInputMat * color;
-    color = RRTAndODTFit(color);
-    color = ACESOutputMat * color;
-    color = clamp(color, 0.0, 1.0);
+    color = clamp(neutral(color * uExposure), 0.0, 1.0);
     // linear → sRGB
     return mix(color * 12.92, pow(color, vec3(0.41666)) * 1.055 - 0.055, step(0.0031308, color));
   }
@@ -101,14 +105,11 @@ const fragmentShader = /* glsl */ `
       col *= clamp(lSharp / max(lM, 1e-4), 0.7, 1.4);
     }
     #ifdef USE_GRADE
-    col = mix(col, col * col * (3.0 - 2.0 * col), 0.2);
+    // Clean look: no contrast curve, colour split, vignette or grain; only the damage feedback.
     float l = luma(col);
-    col += mix(vec3(-0.012, 0.0, 0.018), vec3(0.02, 0.008, -0.012), smoothstep(0.15, 0.75, l));
     float hurt = clamp(uDamage * 0.8 + uLowHealth * 0.5, 0.0, 1.0);
     col = mix(col, vec3(l), hurt * 0.45);
     col += vec3(0.35, 0.0, 0.02) * hurt * smoothstep(0.08, 0.5, r2);
-    col *= 1.0 - smoothstep(0.22, 0.75, r2) * 0.14;
-    col += (hash(uv * 1024.0) - 0.5) * 0.006 * (1.0 - l * 0.6);
     #endif
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }`;

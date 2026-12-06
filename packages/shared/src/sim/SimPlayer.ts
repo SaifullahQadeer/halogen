@@ -2,7 +2,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import { PLAYER } from "../constants";
 import { vec3, type Vec3 } from "../math";
 import { emptyInput, type InputCommand } from "../protocol";
-import { WEAPONS, type Loadout, type WeaponId, type WeaponSlot } from "../weapons";
+import { WEAPONS, type Loadout, type WeaponId } from "../weapons";
 
 export interface WeaponRuntime {
   id: WeaponId;
@@ -44,8 +44,8 @@ export class SimPlayer {
   damageLog = new Map<string, { dmg: number; time: number }>();
   // Weapons
   loadout: Loadout;
-  weapons: [WeaponRuntime, WeaponRuntime];
-  slot: WeaponSlot = 0;
+  /** The one gun this player carries. */
+  gun: WeaponRuntime;
   cooldown = 0;
   reloadTimer = -1;
   drawTimer = 0;
@@ -75,6 +75,8 @@ export class SimPlayer {
   deaths = 0;
   assists = 0;
   score = 0;
+  /** Objective points: confirmed tags, flag captures. */
+  points = 0;
   streak = 0;
   shotsFired = 0;
   shotsHit = 0;
@@ -92,14 +94,11 @@ export class SimPlayer {
   ) {
     this.seed = seed;
     this.loadout = { ...loadout };
-    this.weapons = [
-      { id: loadout.primary, ammo: WEAPONS[loadout.primary].magSize, mode: 0 },
-      { id: loadout.secondary, ammo: WEAPONS[loadout.secondary].magSize, mode: 0 },
-    ];
+    this.gun = { id: loadout.weapon, ammo: WEAPONS[loadout.weapon].magSize, mode: 0 };
   }
 
   get weapon() {
-    return WEAPONS[this.weapons[this.slot].id];
+    return WEAPONS[this.gun.id];
   }
 
   eyeHeight(): number {
@@ -115,9 +114,6 @@ export class SimPlayer {
 
   applyLoadout(l: Loadout) {
     this.loadout = { ...l };
-    this.weapons = [
-      { id: l.primary, ammo: WEAPONS[l.primary].magSize, mode: 0 },
-      { id: l.secondary, ammo: WEAPONS[l.secondary].magSize, mode: 0 },
-    ];
+    this.gun = { id: l.weapon, ammo: WEAPONS[l.weapon].magSize, mode: 0 };
   }
 }

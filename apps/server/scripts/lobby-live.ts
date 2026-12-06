@@ -53,7 +53,7 @@ interface Player {
   gone: boolean;
   lastStats: NetStatsLike | null;
 }
-const loadouts = (["vanta", "lance", "ravager", "breaker"] as const).map((primary) => ({ primary, secondary: "sting" as const }));
+const loadouts = (["vanta", "lance", "hornet", "breaker"] as const).map((weapon) => ({ weapon }));
 const NAMES = ["Host", "Ayla", "Bram", "Cleo"];
 const players: Player[] = [];
 let roomId = "";
@@ -107,7 +107,7 @@ const script = (p: Player, t: number, fire: boolean, aim: boolean): InputCommand
       }
       if (best) {
         p.yaw = best.yaw;
-        const c = emptyInput(++p.seq, best.yaw, best.pitch, 0);
+        const c = emptyInput(++p.seq, best.yaw, best.pitch);
         c.buttons |= Btn.Ads;
         if (t % 12 === 0) c.buttons |= Btn.Fire;
         return c;
@@ -115,7 +115,7 @@ const script = (p: Player, t: number, fire: boolean, aim: boolean): InputCommand
     }
   }
   if (t % 90 === 0) p.yaw += p.rng.range(-1.2, 1.2);
-  const c = emptyInput(++p.seq, p.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15, 0);
+  const c = emptyInput(++p.seq, p.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15);
   c.moveZ = t % 240 < 200 ? 1 : 0;
   c.moveX = Math.sin(t / 37) > 0.6 ? 1 : Math.sin(t / 37) < -0.6 ? -1 : 0;
   if (t % 120 < 70 && !fire) c.buttons |= Btn.Sprint;
@@ -194,12 +194,12 @@ check(snap(host).players.every((x) => !x.isBot), "no bots while waiting");
 check(live().every((p) => homeOk(p)), `everyone spawned on their own side (${live().map((p) => me(p)?.pos.x.toFixed(1)).join(", ")})`);
 check(await (async () => (await run(1, { until: () => meta()?.phase === "waiting" && meta()?.hostName === "Host" }), meta()?.phase === "waiting" && meta()?.hostName === "Host"))(), `listing: phase ${meta()?.phase}, host ${meta()?.hostName}`);
 
-const ammoBefore = live().map((p) => me(p)?.ammo.join("/"));
+const ammoBefore = live().map((p) => me(p)?.ammo);
 const clock0 = snap(host).timeLeft;
 const wWait = await run(4, { fire: true });
 check(wWait.shots === 0 && wWait.ownShots === 0, `fire attempts while waiting: ${wWait.shots} shot events (${wWait.ownShots} predicted)`);
 check(wWait.damage === 0 && wWait.kills === 0, `no damage while waiting (${wWait.damage} damage, ${wWait.kills} kills)`);
-check(live().every((p, i) => me(p)?.ammo.join("/") === ammoBefore[i]), `ammo untouched (${live().map((p) => me(p)?.ammo.join("/")).join(" ")})`);
+check(live().every((p, i) => me(p)?.ammo === ammoBefore[i]), `ammo untouched (${live().map((p) => me(p)?.ammo).join(" ")})`);
 check(sum(wWait.corrections) === 0, `prediction corrections while waiting: ${sum(wWait.corrections)} (${wWait.corrections.length} samples)`);
 check(snap(host).timeLeft === clock0, `clock frozen (${clock0} → ${snap(host).timeLeft})`);
 // Walking is not fenced to the home half (no damage is possible, so crossing is harmless).

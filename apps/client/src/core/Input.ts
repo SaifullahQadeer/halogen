@@ -11,7 +11,6 @@ export class Input {
   private codeToActions = new Map<string, Action[]>();
   mouseDX = 0;
   mouseDY = 0;
-  wheel = 0;
   locked = false;
   enabled = false;
   private lockTarget: HTMLElement;
@@ -53,7 +52,6 @@ export class Input {
     // pointerrawupdate is secure-context only: on a plain-http LAN page it never
     // fires, rawSeen stays false and mousemove carries the look input.
     window.addEventListener("pointerrawupdate", this.onRawMove as EventListener);
-    window.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("blur", () => this.releaseAll());
     window.addEventListener("contextmenu", (e) => {
       if (this.enabled || this.captureNext) e.preventDefault();
@@ -104,7 +102,8 @@ export class Input {
   /** Read the controller once per frame and route presses (call before the game frame). */
   pollPad() {
     const d = this.settings.data;
-    this.pad.poll({ deadzone: d.padDeadzone, sensitivity: d.padSensitivity });
+    if (d.padEnabled) this.pad.poll({ deadzone: d.padDeadzone, sensitivity: d.padSensitivity });
+    else this.pad.connected = false;
     if (this.padShown !== this.pad.connected) {
       this.padShown = this.pad.connected;
       document.body.classList.toggle("has-pad", this.padShown);
@@ -136,7 +135,7 @@ export class Input {
     try {
       // Raw (unaccelerated) mouse input where supported.
       await (this.lockTarget.requestPointerLock as (o?: unknown) => Promise<void> | void).call(this.lockTarget, {
-        unadjustedMovement: true,
+        unadjustedMovement: this.settings.data.rawInput,
       });
     } catch {
       try {
@@ -178,12 +177,6 @@ export class Input {
     this.mouseDX = 0;
     this.mouseDY = 0;
     return r;
-  }
-
-  consumeWheel(): number {
-    const w = this.wheel;
-    this.wheel = 0;
-    return w;
   }
 
   releaseAll() {
@@ -260,11 +253,5 @@ export class Input {
     const dy = Math.max(-500, Math.min(500, e.movementY));
     this.mouseDX += dx;
     this.mouseDY += dy;
-  };
-
-  private onWheel = (e: WheelEvent) => {
-    if (!this.locked || !this.enabled) return;
-    e.preventDefault();
-    this.wheel += Math.sign(e.deltaY);
   };
 }

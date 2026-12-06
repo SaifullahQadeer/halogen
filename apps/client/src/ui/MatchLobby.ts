@@ -1,7 +1,7 @@
-import { MAX_PLAYERS, TEAM_COLORS, teamIndex, type BotDifficulty, type LobbySettings, type MatchMode, type PlayerSnapshot, type WorldSnapshot } from "@halogen/shared";
+import { MAX_PLAYERS, TEAM_COLORS, teamIndex, type LobbySettings, type MatchMode, type PlayerSnapshot, type WorldSnapshot, isTeamMode, MODES , MODE_LIST } from "@halogen/shared";
 import { lastServerInfo, onlineRef } from "../net/OnlineService";
 import type { Session } from "../session/Session";
-import { field, segmented, slider } from "./controls";
+import { field, segmented } from "./controls";
 import { clear, h, hex, setText } from "./dom";
 import { copyRow, displayUrl, inviteLinks } from "./share";
 
@@ -36,7 +36,6 @@ export interface MatchLobbyCallbacks {
   onLeave: () => void;
 }
 
-const DIFF_LABEL: Record<BotDifficulty, string> = { easy: "Recruit", normal: "Veteran", hard: "Elite" };
 const KILL_OPTIONS = [10, 25, 40];
 const TIME_OPTIONS = [
   { value: 300, label: "5 min" },
@@ -44,7 +43,7 @@ const TIME_OPTIONS = [
   { value: 720, label: "12 min" },
   { value: 0, label: "None" },
 ];
-const modeLabel = (m: MatchMode) => (m === "ffa" ? "Free-for-all" : "Team deathmatch");
+const modeLabel = (m: MatchMode) => MODES[m].name;
 const fmtLimit = (s: number) => (s > 0 ? `${Math.round(s / 60)} min` : "None");
 
 // FNV-style rolling hash: lets update() run every tick without building strings.
@@ -169,8 +168,6 @@ export class MatchLobby {
     let sh = mix(2166136261, isHost ? 1 : 2);
     if (l) {
       sh = mixStr(sh, l.mode);
-      sh = mix(sh, l.botFill);
-      sh = mixStr(sh, l.botDifficulty);
       sh = mix(sh, l.killLimit);
       sh = mix(sh, l.timeLimit);
     } else sh = mixStr(sh, snap.mode);
@@ -264,7 +261,7 @@ export class MatchLobby {
     const host = p.id === snap.hostId;
     // The host moves teammates between sides (team mode only).
     const mode = snap.lobby?.mode ?? snap.mode;
-    const canMove = this.isHost(snap) && mode !== "ffa" && !!this.ctl.assignTeam && !you;
+    const canMove = this.isHost(snap) && isTeamMode(mode) && !!this.ctl.assignTeam && !you;
     const other = (teamIndex(p.color) === 0 ? 1 : 0) as 0 | 1;
     return h(
       "div",
@@ -291,7 +288,7 @@ export class MatchLobby {
     clear(this.teamsEl);
     const humans = snap.players.filter((p) => !p.isBot);
     const me = humans.find((p) => p.id === this.ctl.localId);
-    if (mode === "ffa") {
+    if (!isTeamMode(mode)) {
       this.teamsEl.classList.add("ffa");
       this.teamsEl.append(
         h(
@@ -362,7 +359,6 @@ export class MatchLobby {
         },
         this.starting ? "Starting…" : "Start match",
       );
-      const bots = snap.lobby?.botFill ?? 0;
       const members = snap.players.filter((p) => !p.isBot && p.id !== snap.hostId);
       const ready = members.filter((p) => this.ctl.isReady?.(p.id)).length;
       const allReady = !this.ctl.isReady || ready === members.length;
@@ -370,7 +366,7 @@ export class MatchLobby {
         btn.setAttribute("disabled", "");
         btn.textContent = `Ready ${ready} / ${members.length}`;
       }
-      this.startEl.append(btn, h("div", { class: "cta-line" }, `${members.length ? `${ready}/${members.length} ready · ` : ""}${bots > 0 ? `${bots} bots join at start` : "No bots · humans only"}`));
+      this.startEl.append(btn, h("div", { class: "cta-line" }, `${members.length ? `${ready}/${members.length} ready · ` : ""}bots join to fill the match`));
     } else if (this.ctl.setReady) {
       const ready = !!this.ctl.isReady?.(this.ctl.localId);
       this.startEl.append(
@@ -402,7 +398,6 @@ export class MatchLobby {
       const row = (k: string, v: string) => h("div", { class: "op-row" }, h("span", null, k), h("b", null, v));
       this.settingsEl.append(
         row("Mode", modeLabel(l.mode)),
-        row("Bot fill", l.botFill > 0 ? `${l.botFill} · ${DIFF_LABEL[l.botDifficulty]}` : "None"),
         row("Kill limit", String(l.killLimit)),
         row("Time limit", fmtLimit(l.timeLimit)),
       );
@@ -416,18 +411,10 @@ export class MatchLobby {
         "Mode",
         segmented<MatchMode>({
           full: true,
-          options: [
-            { value: "tdm", label: "Team DM" },
-            { value: "ffa", label: "Free-for-all" },
-          ],
+          options: MODE_LIST.map((m) => ({ value: m.id, label: m.short })),
           value: l.mode,
           onChange: (v) => this.send({ mode: v }, true),
         }),
-      ),
-      slider({ label: "Bot fill", min: 0, max: MAX_PLAYERS - 1, step: 1, value: l.botFill, hint: "Added when the match starts, balanced across teams", onInput: (v) => this.send({ botFill: v }) }),
-      field(
-        "Bot difficulty",
-        segmented<BotDifficulty>({ full: true, options: (["easy", "normal", "hard"] as const).map((v) => ({ value: v, label: DIFF_LABEL[v] })), value: l.botDifficulty, onChange: (v) => this.send({ botDifficulty: v }, true) }),
       ),
       field("Kill limit", segmented<number>({ full: true, options: kills.map((v) => ({ value: v, label: String(v) })), value: l.killLimit, onChange: (v) => this.send({ killLimit: v }, true) })),
       field("Time limit", segmented<number>({ full: true, options: times, value: l.timeLimit, onChange: (v) => this.send({ timeLimit: v }, true) })),

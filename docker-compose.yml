@@ -1,0 +1,11 @@
+# Its own project: starting or stopping it never touches other containers on the host.
+name: halogen
+services:
+  halogen:
+    build: .
+    container_name: halogen
+    restart: unless-stopped
+    environment:
+      PORT: "2567"
+    ports:
+      - "2567:2567"

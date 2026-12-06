@@ -37,15 +37,18 @@ export const MOVE = {
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
   slideSpeed: 15,
-  slideDuration: 0.95,
+  /** 1.27 s: DEADSHOT's slide, timed by the owner. */
+  slideDuration: 1.27,
   slideCooldown: 1,
-  slideFriction: 1.6,
+  slideFriction: 1.15,
   /** Crouch transition speed (fraction of full crouch per second). */
   crouchRate: 9,
   maxFallSpeed: 40,
   stepHeight: 0.45,
   maxSlopeDeg: 50,
-} as const;
+};
+/** Shipped movement values. MOVE itself stays writable so the client's tuning panel can try values offline. */
+export const MOVE_DEFAULTS: Readonly<typeof MOVE> = Object.freeze({ ...MOVE });
 
 /** Rapier collision groups: (membership << 16) | filter. */
 export const GROUP_MAP = 0x0001;

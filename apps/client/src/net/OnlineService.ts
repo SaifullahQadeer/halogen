@@ -1,5 +1,5 @@
 import { Client, type Room } from "@colyseus/sdk";
-import { NET, type CreateRoomOptions, type GroupInvite, type JoinOptions, type PresenceEntry, type RoomMeta, type ServerInfo } from "@halogen/shared";
+import { MAPS, NET, type CreateRoomOptions, type GroupInvite, type JoinOptions, type PresenceEntry, type RoomMeta, type ServerInfo } from "@halogen/shared";
 import type { Settings } from "../core/Settings";
 
 export interface RoomListing {
@@ -294,8 +294,11 @@ export class OnlineService {
     }
   }
 
+  /** Public play: free for all. A room created for it opens on a random map. */
   async quickPlay(join: JoinOptions): Promise<Room> {
-    const room = await withTimeout(this.requireClient().joinOrCreate("arena", { ...join }), 8000, "Matchmaking timed out");
+    const maps = Object.keys(MAPS);
+    const options = { ...join, mode: "ffa", mapId: maps[Math.floor(Math.random() * maps.length)] };
+    const room = await withTimeout(this.requireClient().joinOrCreate("arena", options), 8000, "Matchmaking timed out");
     void this.leaveLobby(); // don't delay: the caller must attach message handlers right away
     return room;
   }

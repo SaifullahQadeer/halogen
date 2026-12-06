@@ -1,0 +1,186 @@
+{
+  "note": "Every sound the game plays (DEADSHOT.io sounds, used with the author's permission). Each entry lists its takes and a gain; a sound missing here is silent. aimedShot = own Vanta shot while aiming.",
+  "shots": {
+    "vanta": {
+      "files": [
+        "scar2.mp3"
+      ],
+      "gain": 0.9
+    },
+    "hornet": {
+      "files": [
+        "famas.mp3"
+      ],
+      "gain": 0.8
+    },
+    "mp40": {
+      "files": [
+        "lmg.wav"
+      ],
+      "gain": 0.85
+    },
+    "lance": {
+      "files": [
+        "heavy-sniper.mp3"
+      ],
+      "gain": 1.0
+    },
+    "breaker": {
+      "files": [
+        "shotgun.mp3"
+      ],
+      "gain": 1.0
+    }
+  },
+  "aimedShot": {
+    "files": [
+      "scoped-ar2.wav"
+    ],
+    "gain": 0.9
+  },
+  "sounds": {
+    "magOut": {
+      "files": [
+        "mag-out.wav"
+      ]
+    },
+    "magIn": {
+      "files": [
+        "mag-seat.wav"
+      ]
+    },
+    "magHeavy": {
+      "files": [
+        "mag-heavy.wav"
+      ]
+    },
+    "boltPull": {
+      "files": [
+        "bolt-pull.wav"
+      ]
+    },
+    "boltRelease": {
+      "files": [
+        "bolt-release.wav"
+      ]
+    },
+    "handling": {
+      "files": [
+        "handling.wav"
+      ]
+    },
+    "reloadRemote": {
+      "files": [
+        "reload.mp3"
+      ],
+      "gain": 0.7
+    },
+    "hitBody": {
+      "files": [
+        "hitmark.mp3"
+      ],
+      "gain": 0.7
+    },
+    "hitHead": {
+      "files": [
+        "good_headshot.mp3"
+      ],
+      "gain": 0.7
+    },
+    "kill": {
+      "files": [
+        "kill.mp3"
+      ],
+      "gain": 0.6
+    },
+    "killMulti": {
+      "files": [
+        "killfull.mp3"
+      ],
+      "gain": 0.6
+    },
+    "killHead": {
+      "files": [
+        "matrix.mp3"
+      ],
+      "gain": 0.5
+    },
+    "hurt": {
+      "files": [
+        "hit.mp3"
+      ],
+      "gain": 0.6
+    },
+    "death": {
+      "files": [
+        "death.mp3"
+      ],
+      "gain": 0.6
+    },
+    "dryFire": {
+      "files": [
+        "dryfire.mp3"
+      ],
+      "gain": 0.6
+    },
+    "slide": {
+      "files": [
+        "slide3.mp3"
+      ],
+      "gain": 0.5
+    },
+    "scope": {
+      "files": [
+        "scope.mp3"
+      ],
+      "gain": 0.5
+    },
+    "step": {
+      "files": [
+        "step0.mp3",
+        "step1.mp3",
+        "step2.mp3",
+        "step3.mp3"
+      ],
+      "gain": 0.5
+    },
+    "impactConcrete": {
+      "files": [
+        "concrete0.mp3",
+        "concrete1.mp3",
+        "concrete2.mp3"
+      ],
+      "gain": 0.6
+    },
+    "impactFlesh": {
+      "files": [
+        "flesh.mp3"
+      ],
+      "gain": 0.6
+    },
+    "uiHover": {
+      "files": [
+        "hoverover.mp3"
+      ],
+      "gain": 0.25
+    },
+    "uiClick": {
+      "files": [
+        "click.mp3"
+      ],
+      "gain": 0.5
+    },
+    "uiBack": {
+      "files": [
+        "hoverout.mp3"
+      ],
+      "gain": 0.4
+    },
+    "spawn": {
+      "files": [
+        "confirm.mp3"
+      ],
+      "gain": 0.4
+    }
+  }
+}

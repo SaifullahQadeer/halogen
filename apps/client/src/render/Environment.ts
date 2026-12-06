@@ -114,13 +114,13 @@ export const buildEnvironment = (renderer: THREE.WebGLRenderer, scene: THREE.Sce
   pmrem.dispose();
   scene.environment = envMap;
   // Sky light (diffuse + reflections) from the probe; the baked field occludes it.
-  scene.environmentIntensity = 0.85;
+  scene.environmentIntensity = 1.35;
 
   // Aerial perspective for the distant district only; the arena stays clear.
   scene.fog = new THREE.Fog(SKY.fog, 150, 900);
 
   // Fill + warm ground bounce (a cheap stand-in for global illumination).
-  const hemi = new THREE.HemisphereLight(0xc6d6ee, 0x9a8670, 0.7);
+  const hemi = new THREE.HemisphereLight(0xdbe8ff, 0xc9b496, 1.6);
   root.add(hemi);
 
   // ~3:1 sun-to-sky ratio: shaped light without crushed shadows.
@@ -139,7 +139,8 @@ export const buildEnvironment = (renderer: THREE.WebGLRenderer, scene: THREE.Sce
   sun.shadow.normalBias = 0.035;
   root.add(sun, sun.target);
 
-  const plumes = map.theme === "wild" ? buildWilds(root, map, sunDir, sun.color.clone().multiplyScalar(sun.intensity)) : buildSkyline(root, map, tex);
+  // Mesh maps are closed arenas: nothing is built outside their walls (just the sky).
+  const plumes = map.mesh ? buildSkyline(new THREE.Group(), map, tex) : map.theme === "wild" ? buildWilds(root, map, sunDir, sun.color.clone().multiplyScalar(sun.intensity)) : buildSkyline(root, map, tex);
   const skyU = (sky.material as THREE.ShaderMaterial).uniforms;
   const plumeU = (plumes.material as THREE.ShaderMaterial).uniforms;
   return {

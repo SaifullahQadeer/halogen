@@ -79,13 +79,11 @@ watcher.onMessage("+", ([id, data]: [string, { metadata?: RoomMeta }]) => listin
 watcher.onMessage("-", (id: string) => listing.delete(id));
 watcher.onMessage("*", () => undefined);
 
-const loadout = { primary: "vanta" as const, secondary: "sting" as const };
+const loadout = { weapon: "vanta" as const };
 const host = await new Client(endpoint).create("arena", {
   roomName: "Lobby test",
   mode: "tdm",
   maxHumans: 8,
-  botFill: 3,
-  botDifficulty: "easy",
   killLimit: 50,
   timeLimit: 0,
   lobby: true,
@@ -123,7 +121,7 @@ const s0 = st(host);
 check(s0.phase === "waiting" && s0.lobby === true, `phase ${s0.phase}, lobby ${s0.lobby}`);
 check(list(host).every((p) => !p.isBot), "no bots while waiting");
 check(clients.every((c) => st(c).hostId === host.sessionId), "hostId = creator on every client");
-check(s0.botFill === 3 && s0.botDifficulty === "easy" && s0.killLimit === 50 && s0.timeLimit === 0 && s0.mode === "tdm", `lobby settings published (botFill ${s0.botFill}, ${s0.botDifficulty}, kills ${s0.killLimit}, time ${s0.timeLimit}, ${s0.mode})`);
+check(s0.killLimit === 50 && s0.timeLimit === 0 && s0.mode === "tdm", `lobby settings published (kills ${s0.killLimit}, time ${s0.timeLimit}, ${s0.mode})`);
 check(await waitFor(() => meta()?.phase === "waiting" && meta()?.hostName === "Host"), `listing: phase ${meta()?.phase}, hostName ${meta()?.hostName}`);
 check(
   colorOf(host, host.sessionId) === TEAM_COLORS[0] && colorOf(host, g1.sessionId) === TEAM_COLORS[1] && colorOf(host, g2.sessionId) === TEAM_COLORS[0],
@@ -146,9 +144,9 @@ check(colorOf(host, g2.sessionId) === TEAM_COLORS[1] && colorOf(host, g1.session
 
 console.log("\n• host-only controls");
 g1.send(Msg.Start);
-g1.send(Msg.LobbySettings, { botFill: 0, mode: "ffa" });
+g1.send(Msg.LobbySettings, { timeLimit: 99, mode: "ffa" });
 await sleep(400);
-check(st(host).phase === "waiting" && st(host).botFill === 3 && st(host).mode === "tdm", `non-host Start / LobbySettings ignored (phase ${st(host).phase}, botFill ${st(host).botFill})`);
+check(st(host).phase === "waiting" && st(host).timeLimit === 0 && st(host).mode === "tdm", `non-host Start / LobbySettings ignored (phase ${st(host).phase}, time ${st(host).timeLimit})`);
 
 host.send(Msg.LobbySettings, { mode: "ffa" });
 check(
@@ -164,12 +162,15 @@ g2.send(Msg.Team, { team: 1 });
 g1.send(Msg.Team, { team: 1 });
 check(await waitFor(() => colorOf(host, g1.sessionId) === TEAM_COLORS[1] && colorOf(host, g2.sessionId) === TEAM_COLORS[1]), "Gina and Gus on blue, Host red");
 
-host.send(Msg.LobbySettings, { botFill: 5, killLimit: 500, timeLimit: 3, botDifficulty: "bogus", extra: 1 });
+host.send(Msg.LobbySettings, { killLimit: 500, timeLimit: 3, mapId: "nowhere", extra: 1 });
 check(
-  await waitFor(() => st(g1).botFill === 5 && st(g1).killLimit === 100 && st(g1).timeLimit === 3 && st(g1).botDifficulty === "easy"),
-  `host settings applied and clamped (botFill ${st(g1).botFill}, killLimit ${st(g1).killLimit}, timeLimit ${st(g1).timeLimit}, ${st(g1).botDifficulty})`,
+  await waitFor(() => st(g1).killLimit === 100 && st(g1).timeLimit === 3),
+  `host settings applied and clamped (killLimit ${st(g1).killLimit}, timeLimit ${st(g1).timeLimit})`,
 );
 check(Math.abs(st(g1).timeLeft - 3) < 0.05 && list(g1).every((p) => !p.isBot), `clock shows the new limit (${st(g1).timeLeft}), still no bots`);
+const otherMap = (st(g1) as unknown as { mapId: string }).mapId === "arena" ? "warehouse" : "arena";
+host.send(Msg.LobbySettings, { mapId: otherMap });
+check(await waitFor(() => (st(g1) as unknown as { mapId: string }).mapId === otherMap && list(g1).length === 3 && st(g1).phase === "waiting"), `host changed the map (${otherMap}); all 3 humans kept, still waiting`);
 
 console.log("\n• start");
 const blueBefore = [g1.sessionId, g2.sessionId];
@@ -218,7 +219,7 @@ g2.send(Msg.Ready, { ready: true });
 await sleep(150);
 g1.send(Msg.Start);
 check(await waitFor(() => st(g2).phase === "live"), "new host starts the rematch");
-check(await waitFor(() => list(g2).filter((p) => p.isBot).length === 5), "bots back for the rematch");
+check(await waitFor(() => list(g2).filter((p) => p.isBot).length === 6), "bots back for the rematch, filling the mode's size");
 
 // ── Quick play unaffected ────────────────────────────────────────────
 console.log("\n• quick-play rooms");

@@ -1,4 +1,4 @@
-import { TEAM_COLORS, TEAM_NAMES, teamIndex, type MatchMode, type PlayerSnapshot, type WorldSnapshot } from "@halogen/shared";
+import { TEAM_COLORS, TEAM_NAMES, teamIndex, type MatchMode, type PlayerSnapshot, type WorldSnapshot, isTeamMode, MODES } from "@halogen/shared";
 import type { Session } from "../session/Session";
 import { clear, h, hex, setText } from "./dom";
 import { TEAM_SIDES } from "./MatchLobby";
@@ -12,7 +12,7 @@ export interface TeamPickCallbacks {
 /** How long a Join button stays "Joining…" if the server never answers. */
 const DEPLOY_RETRY_MS = 4000;
 
-const modeLabel = (m: MatchMode) => (m === "ffa" ? "Free-for-all" : "Team deathmatch");
+const modeLabel = (m: MatchMode) => MODES[m].name;
 
 const fmtClock = (s: number) => {
   const t = Math.max(0, Math.ceil(s));
@@ -161,7 +161,7 @@ export class TeamPick {
     clear(this.teamsEl);
     clear(this.scoreLine);
     const can = !!this.ctl.deploy;
-    if (mode === "ffa") {
+    if (!isTeamMode(mode)) {
       this.teamsEl.classList.add("ffa");
       const ranked = active.sort(byKills);
       const leader = ranked[0];

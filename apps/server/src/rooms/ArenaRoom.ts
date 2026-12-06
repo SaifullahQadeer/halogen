@@ -8,6 +8,10 @@ import {
   isValidLoadout,
   MAPS,
   MAX_PLAYERS,
+  botsToFill,
+  isMode,
+  isTeamMode,
+  MODES,
   MAX_REWIND_TICKS,
   Msg,
   NET,
@@ -31,7 +35,7 @@ import {
   type RoomMember,
   type RoomMeta,
 } from "@halogen/shared";
-import { ArenaState, NetPlayer } from "./schema";
+import { ArenaState, NetObjective, NetPlayer } from "./schema";
 
 /** Per-connection input buffer and bookkeeping. */
 interface Seat {
@@ -76,7 +80,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   private world!: GameWorld;
   private bots!: BotManager;
   private seats = new Map<string, Seat>();
-  private targetBots = 0;
+  /** A fixed bot count instead of the mode's automatic fill (tests only). */
+  private botOverride: number | null = null;
   private acc = 0;
   private colorIdx = 0;
   private batches: EventBatch[] = [];
@@ -93,9 +98,9 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const maxHumans = clampInt(options.maxHumans, ROOM_LIMITS.minHumans, ROOM_LIMITS.maxHumans, ROOM_LIMITS.defaultHumans);
     const settings: MatchSettings = {
       ...DEFAULT_MATCH,
-      mode: options.mode === "ffa" ? "ffa" : "tdm",
+      mode: isMode(options.mode) ? options.mode : "tdm",
       mapId: typeof options.mapId === "string" && MAPS[options.mapId] ? options.mapId : DEFAULT_MATCH.mapId,
-      botCount: clampInt(options.botFill, 0, MAX_PLAYERS - 1, 3),
+      botCount: 0,
       botDifficulty: validDifficulty(options.botDifficulty) ? options.botDifficulty : "normal",
       killLimit: clampInt(options.killLimit, 5, 100, DEFAULT_MATCH.killLimit),
       timeLimit: clampInt(options.timeLimit, 0, 30 * 60, DEFAULT_MATCH.timeLimit),
@@ -105,7 +110,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.maxClients = maxHumans;
     this.world = new GameWorld(settings, (Date.now() & 0xffff) + 1);
     this.bots = new BotManager(this.world, settings.botDifficulty, Date.now() & 0xffff);
-    this.targetBots = settings.botCount;
+    // Bots join by themselves up to the mode's size; `botFill` only pins a number (tests).
+    this.botOverride = typeof options.botFill === "number" ? clampInt(options.botFill, 0, MAX_PLAYERS - 1, 0) : null;
     this.lobbyRoom = options.lobby === true;
     // Private group: joinable only by code / invite (hidden from quick play and the listing).
     if (options.private === true) void this.setPrivate(true);
@@ -232,12 +238,13 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   }
 
   /**
-   * humans + bots = min(humans + target bots, arena capacity); none while the lobby waits.
+   * humans + bots = the mode's size (at most the arena capacity); none while the lobby waits.
    * `preferTeam`: when bots must leave, retire one from that team first (a human
    * who just deployed there takes the bot's place, so the teams stay balanced).
    */
   private balanceBots(lobbyStart = false, preferTeam = -1) {
-    const want = this.world.phase === "waiting" && !lobbyStart ? 0 : Math.max(0, Math.min(this.targetBots, MAX_PLAYERS - this.activeHumans()));
+    const fill = this.botOverride ?? botsToFill(this.world.settings.mode, this.activeHumans());
+    const want = this.world.phase === "waiting" && !lobbyStart ? 0 : Math.max(0, Math.min(fill, MAX_PLAYERS - this.activeHumans()));
     while (this.bots.count < want) this.bots.addBot(this.nextColor());
     while (this.bots.count > want) {
       const ids = this.bots.ids();
@@ -306,7 +313,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   /** Msg.Team { team: 0 | 1 }: team modes, lobby only. */
   private switchTeam(client: Client, msg: unknown) {
     const team = (msg as { team?: unknown } | null)?.team;
-    if (!this.waiting || this.world.settings.mode !== "tdm" || (team !== 0 && team !== 1)) return;
+    if (!this.waiting || !isTeamMode(this.world.settings.mode) || (team !== 0 && team !== 1)) return;
     if (!this.seats.has(client.sessionId)) return;
     if (this.world.setTeam(client.sessionId, team)) this.publishMeta();
   }
@@ -314,7 +321,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
   /** Msg.AssignTeam { player, team }: the host moves any human to a side (team modes, lobby only). */
   private assignTeam(client: Client, msg: unknown) {
     const m = msg as { player?: unknown; team?: unknown } | null;
-    if (!this.waiting || client.sessionId !== this.hostId || this.world.settings.mode !== "tdm") return;
+    if (!this.waiting || client.sessionId !== this.hostId || !isTeamMode(this.world.settings.mode)) return;
     if (typeof m?.player !== "string" || (m.team !== 0 && m.team !== 1) || !this.seats.has(m.player)) return;
     if (this.world.setTeam(m.player, m.team)) this.publishMeta();
   }
@@ -337,22 +344,29 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     this.publishMeta();
   }
 
+  /** Waiting lobby: play on another map. The world is rebuilt and the humans seated again with their teams. */
+  private changeMap(mapId: string) {
+    const old = this.world;
+    const humans = [...old.players.values()].filter((p) => !p.isBot);
+    const settings: MatchSettings = { ...old.settings, mapId };
+    const world = new GameWorld(settings, (Date.now() & 0xffff) + 1);
+    world.enterWaiting();
+    this.world = world;
+    this.bots = new BotManager(world, settings.botDifficulty, Date.now() & 0xffff);
+    for (const p of humans) world.addPlayer({ id: p.id, name: p.name, isBot: false, loadout: p.loadout, color: p.color });
+    old.dispose();
+    this.state.mapId = mapId;
+  }
+
   /** Msg.LobbySettings (partial): host only, lobby only; clamped exactly like the create options. */
   private changeLobbySettings(client: Client, msg: unknown) {
     if (!this.waiting || client.sessionId !== this.hostId || !msg || typeof msg !== "object") return;
     const m = msg as Partial<Record<keyof LobbySettings, unknown>>;
+    if (typeof m.mapId === "string" && MAPS[m.mapId] && m.mapId !== this.world.settings.mapId) this.changeMap(m.mapId);
     const s = this.world.settings;
-    const mode: MatchMode = m.mode === "ffa" || m.mode === "tdm" ? m.mode : s.mode;
-    const botFill = clampInt(m.botFill, 0, MAX_PLAYERS - 1, s.botCount);
-    const difficulty = validDifficulty(m.botDifficulty) ? m.botDifficulty : s.botDifficulty;
+    const mode: MatchMode = isMode(m.mode) ? m.mode : s.mode;
     const killLimit = clampInt(m.killLimit, 5, 100, s.killLimit);
     const timeLimit = clampInt(m.timeLimit, 0, 30 * 60, s.timeLimit);
-    s.botCount = botFill;
-    this.targetBots = botFill;
-    if (difficulty !== s.botDifficulty) {
-      s.botDifficulty = difficulty;
-      this.bots.setDifficulty(difficulty);
-    }
     this.world.setLimits(killLimit, timeLimit);
     // ffa → tdm deals humans onto alternating teams; tdm → ffa hands out identity colours.
     if (mode !== s.mode) this.world.setMode(mode, this.ffaColors(this.world.players.size));
@@ -512,6 +526,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     s.timeLeft = Math.round(w.timeLeft * 10) / 10;
     s.nextMatchIn = Math.max(0, Math.round(this.intermission * 10) / 10);
     s.killLimit = w.settings.killLimit;
+    s.scoreLimit = MODES[w.settings.mode].limit(w.settings.killLimit);
     s.winnerId = w.winnerId ?? "";
     s.scoreA = w.teamKills[0];
     s.scoreB = w.teamKills[1];
@@ -551,16 +566,39 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
         (p.ads > 0.5 ? NET_FLAG.ads : 0) |
         (p.pending ? NET_FLAG.pending : 0);
       n.health = Math.max(0, Math.min(255, Math.ceil(p.health)));
-      n.weapon = WEAPON_INDEX.indexOf(p.weapons[p.slot].id);
+      n.weapon = WEAPON_INDEX.indexOf(p.gun.id);
       n.kills = p.kills;
       n.deaths = p.deaths;
       n.assists = p.assists;
       n.score = p.score;
+      n.points = p.points;
       n.acc = p.shotsFired > 0 ? Math.round((p.shotsHit / p.shotsFired) * 100) : 0;
       n.ping = this.seats.get(p.id)?.ping ?? 0;
       n.ready = this.waiting && (this.seats.get(p.id)?.ready ?? false);
     }
     for (const id of [...s.players.keys()]) if (!w.players.has(id)) s.players.delete(id);
+    // Tags, control points and flags.
+    const objectives = w.objectives.snapshot();
+    const live = new Set<string>();
+    for (const o of objectives) {
+      const key = String(o.id);
+      live.add(key);
+      let n = s.objectives.get(key);
+      if (!n) {
+        n = new NetObjective();
+        n.kind = o.kind === "tag" ? 0 : o.kind === "point" ? 1 : 2;
+        n.label = o.label;
+        s.objectives.set(key, n);
+      }
+      n.x = Math.round(o.x * Q.pos);
+      n.y = Math.round(o.y * Q.pos);
+      n.z = Math.round(o.z * Q.pos);
+      n.team = o.team;
+      n.progress = Math.round(Math.max(0, Math.min(1, o.progress)) * 255);
+      n.held = o.held;
+      n.carrier = o.carrier;
+    }
+    for (const key of [...s.objectives.keys()]) if (!live.has(key)) s.objectives.delete(key);
     for (const [id, seat] of this.seats) {
       const p = w.players.get(id);
       if (p) seat.client.send(Msg.Self, packSelf(p, p.lastInputSeq, w.tick));
@@ -591,6 +629,8 @@ const relevant = (e: GameEvent, id: string): boolean => {
       return e.shooter !== id; // the shooter predicted its own shot
     case "land":
       return e.player !== id;
+    case "reload":
+      return e.player !== id; // others hear it (pack sound); the owner predicted its own
     case "firemode":
       return false; // predicted by the owner, irrelevant to everyone else
     default:
@@ -615,7 +655,6 @@ const sanitize = (raw: unknown, tick: number): InputCommand | null => {
   cmd.yaw = Q.wrapAngle(finite(r.yaw));
   cmd.pitch = Math.max(-1.55, Math.min(1.55, finite(r.pitch)));
   cmd.buttons = finite(r.buttons) & 0xff;
-  cmd.slot = r.slot === 1 ? 1 : 0;
   // Lag compensation window is bounded server-side regardless of what the client claims.
   if (typeof r.viewTick === "number" && Number.isFinite(r.viewTick)) {
     cmd.viewTick = Math.max(tick - MAX_REWIND_TICKS, Math.min(tick, r.viewTick));

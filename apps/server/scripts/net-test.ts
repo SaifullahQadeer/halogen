@@ -58,7 +58,7 @@ let roomId = "";
 for (let i = 0; i < CLIENTS; i++) {
   const name = `Tester${i + 1}`;
   const marksman = i < 2;
-  const loadout = { primary: marksman ? ("lance" as const) : (["vanta", "breaker", "lance"] as const)[i % 3], secondary: "sting" as const };
+  const loadout = { weapon: marksman ? ("lance" as const) : (["vanta", "breaker", "lance"] as const)[i % 3] };
   const c = new Client(endpoint);
   const room = i === 0 ? await c.create("arena", { roomName: "Net test", mode: "ffa", maxHumans: 12, botFill: 2, botDifficulty: "normal", killLimit: 100, timeLimit: 0, name, loadout }) : await c.joinById(roomId, { name, loadout });
   roomId = room.roomId;
@@ -77,7 +77,7 @@ console.log(`• ${CLIENTS} clients joined arena ${roomId}`);
 const marksmanScript = (b: Bot, t: number): InputCommand => {
   const snap = b.session.snapshot();
   const me = snap.players.find((p) => p.id === b.session.localId)!;
-  const c = emptyInput(++b.seq, b.yaw, 0, 0);
+  const c = emptyInput(++b.seq, b.yaw, 0);
   c.buttons |= Btn.Ads;
   if (!me.alive) return c;
   const eye = { x: me.pos.x, y: me.pos.y + 1.62 + (1.05 - 1.62) * me.crouch, z: me.pos.z };
@@ -98,7 +98,7 @@ const marksmanScript = (b: Bot, t: number): InputCommand => {
     c.pitch = best.pitch;
     // One shot per bolt cycle (70 ticks), fired as soon as a target is in view: a pull
     // during the cycle would be dropped by the sim yet counted here as a miss.
-    if (me.ads > 0.95 && t - b.lastFire >= 70 && me.reload < 0 && me.ammo[0] > 0) {
+    if (me.ads > 0.95 && t - b.lastFire >= 70 && me.reload < 0 && me.ammo > 0) {
       c.buttons |= Btn.Fire;
       b.shots++;
       b.lastFire = t;
@@ -111,7 +111,7 @@ const marksmanScript = (b: Bot, t: number): InputCommand => {
 const script = (b: Bot, t: number): InputCommand => {
   if (b.marksman) return marksmanScript(b, t);
   if (t % 90 === 0) b.yaw += b.rng.range(-1.2, 1.2);
-  const c = emptyInput(++b.seq, b.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15, t % 600 > 520 ? 1 : 0);
+  const c = emptyInput(++b.seq, b.yaw + Math.sin(t / 50) * 0.3, Math.sin(t / 70) * 0.15);
   c.moveZ = t % 240 < 200 ? 1 : 0;
   c.moveX = Math.sin(t / 37 + b.seq * 0.001) > 0.6 ? 1 : Math.sin(t / 37) < -0.6 ? -1 : 0;
   if (t % 120 < 70) c.buttons |= Btn.Sprint;

@@ -236,7 +236,7 @@ check(await waitFor(() => names(a) === "Alice,Operator"), `non-consented disconn
 
 // ── Arena members in the lobby listing ───────────────────────────────
 console.log("\n• arena members");
-const loadout = { primary: "vanta" as const, secondary: "sting" as const };
+const loadout = { weapon: "vanta" as const };
 const host = await new Client(endpoint).create("arena", { roomName: "LAN party", mode: "tdm", maxHumans: 8, botFill: 2, botDifficulty: "easy", killLimit: 50, timeLimit: 0, name: "Host", loadout });
 host.onMessage("*", () => undefined);
 const meta = () => a.rooms.get(host.roomId)?.metadata;

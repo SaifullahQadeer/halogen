@@ -46,7 +46,7 @@ const PROFILES: Record<BotDifficulty, DifficultyProfile> = {
   hard: { reaction: [0.18, 0.3], turnRate: 13, aimError: 0.03, settle: 0.42, fireCone: 1.3, burst: [0.4, 0.8], pause: [0.1, 0.22], headChance: 0.5, jumpChance: 0.1, viewRange: 85, run: [0.4, 0.9], stop: [0.15, 0.4], keep: 0.45, strafeSpeed: 0.8, fireSpeed: 0.4, fireMove: 0.4, hunt: 0.6, cover: 0.9, hold: [3.5, 5.5] },
 };
 
-const PREFERRED_RANGE: Record<WeaponId, number> = { vanta: 17, breaker: 4, ravager: 5, lance: 32, sting: 12, hornet: 9, mp40: 11 };
+const PREFERRED_RANGE: Record<WeaponId, number> = { vanta: 17, breaker: 4, lance: 32, hornet: 9, mp40: 11 };
 
 export const BOT_NAMES = ["Rook", "Vesper", "Kestrel", "Mako", "Jinx", "Orbit", "Talon", "Nyx", "Brass", "Quill", "Cinder", "Sable"];
 export const PLAYER_COLORS = [0xff6a2b, 0x2fd6c5, 0xffd23f, 0xa78bfa, 0xf472b6, 0x60a5fa, 0x84cc16, 0xf87171, 0x34d399, 0xfbbf24];
@@ -127,10 +127,8 @@ export class BotManager {
   addBot(color: number, name?: string): SimPlayer {
     const id = `bot-${++this.counter}`;
     const roll = this.rng.next();
-    const primary: WeaponId = roll < 0.45 ? "vanta" : roll < 0.62 ? "breaker" : roll < 0.8 ? "ravager" : "lance";
-    // Small gun: mostly the pistol, sometimes an SMG.
-    const sr = this.rng.next();
-    const loadout: Loadout = { primary, secondary: sr < 0.2 ? "hornet" : sr < 0.4 ? "mp40" : "sting" };
+    const weapon: WeaponId = roll < 0.3 ? "vanta" : roll < 0.5 ? "hornet" : roll < 0.68 ? "breaker" : roll < 0.85 ? "mp40" : "lance";
+    const loadout: Loadout = { weapon };
     const p = this.world.addPlayer({ id, name: name ?? BOT_NAMES[(this.counter - 1) % BOT_NAMES.length], isBot: true, loadout, color });
     this.bots.set(id, this.freshState(id, p));
     return p;
@@ -235,7 +233,7 @@ export class BotManager {
     const P = this.profile;
     const rng = this.rng;
     b.seq++;
-    const cmd: InputCommand = { seq: b.seq, moveX: 0, moveZ: 0, yaw: b.yaw, pitch: b.pitch, buttons: 0, slot: me.slot };
+    const cmd: InputCommand = { seq: b.seq, moveX: 0, moveZ: 0, yaw: b.yaw, pitch: b.pitch, buttons: 0 };
     if (!me.alive || this.world.phase !== "live") return cmd;
 
     // ── Perception (staggered at 10 Hz) ──
@@ -292,8 +290,7 @@ export class BotManager {
     // ── Cover: leave it when healed and reloaded, when time is up, or when the enemy walks up to us ──
     const now = this.world.time;
     if (b.coverState === "hold") {
-      const prim = me.weapons[0];
-      const ready = me.health >= 90 && prim.ammo >= WEAPONS[prim.id].magSize * 0.9;
+      const ready = me.health >= 90 && me.gun.ammo >= me.weapon.magSize * 0.9;
       if (now > b.coverUntil || (now > b.coverMin && ready)) this.endCover(b, target);
     }
     if (b.coverState !== "none" && engaged && Math.hypot(target!.pos.x - me.pos.x, target!.pos.z - me.pos.z) < 9) this.endCover(b, undefined);
@@ -302,22 +299,10 @@ export class BotManager {
 
     // ── Weapon management ──
     const w = me.weapon;
-    const ammo = me.weapons[me.slot].ammo;
+    const ammo = me.gun.ammo;
     if (covering) {
-      if (me.slot === 1) cmd.slot = 0;
-      const prim = me.weapons[0];
-      if (b.coverState === "hold" && prim.ammo < WEAPONS[prim.id].magSize * 0.95 && me.reloadTimer < 0 && me.slot === 0) cmd.buttons |= Btn.Reload;
-    } else if (engaged) {
-      const dist = Math.hypot(target!.pos.x - me.pos.x, target!.pos.z - me.pos.z);
-      const primary = me.weapons[0];
-      if (me.slot === 0 && ammo === 0 && dist < 22) cmd.slot = 1;
-      // A sniper rifle is useless up close: swap to the sidearm, and swap back once there is room.
-      else if (me.slot === 0 && w.id === "lance" && dist < 8) cmd.slot = 1;
-      else if (me.slot === 1 && primary.ammo > 0 && dist > (primary.id === "lance" ? 12 : 16)) cmd.slot = 0;
-    } else {
-      if (me.slot === 1 && me.weapons[0].ammo > 0) cmd.slot = 0;
-      if (ammo < WEAPONS[w.id].magSize * 0.5 && me.reloadTimer < 0) cmd.buttons |= Btn.Reload;
-    }
+      if (b.coverState === "hold" && ammo < WEAPONS[w.id].magSize * 0.95 && me.reloadTimer < 0) cmd.buttons |= Btn.Reload;
+    } else if (!engaged && ammo < WEAPONS[w.id].magSize * 0.5 && me.reloadTimer < 0) cmd.buttons |= Btn.Reload;
 
     // ── Aim ──
     let desiredYaw = b.yaw;
@@ -520,10 +505,9 @@ export class BotManager {
     const t = this.world.players.get(b.targetId);
     if (!t || !t.alive) return;
     const dist = Math.hypot(t.pos.x - me.pos.x, t.pos.z - me.pos.z);
-    const prim = me.weapons[0];
     // Hit once and the enemy is not on top of us: break contact now; badly hurt: run whatever the range.
     const hurt = me.health < 42 || (me.health < 66 && dist > 10);
-    const dry = me.slot === 0 && prim.ammo <= WEAPONS[prim.id].magSize * 0.15 && dist > 9;
+    const dry = me.gun.ammo <= me.weapon.magSize * 0.15 && dist > 9;
     if (!hurt && !dry) return;
     b.coverAfter = now + 3; // don't re-roll every tick
     if (this.rng.next() >= this.profile.cover) return;
@@ -570,6 +554,12 @@ export class BotManager {
     return -1;
   }
 
+  /** The nav node nearest the match's current objective for this bot (-1 when the mode has none). */
+  private objectiveGoal(me: SimPlayer): number {
+    const at = this.world.objectiveGoalFor(me);
+    return at ? this.nav.nearest(at) : -1;
+  }
+
   /** Next node of the current path without ever picking a new goal (-> null when it is done). */
   private followPath(b: BotState, me: SimPlayer): Vec3 | null {
     const nav = this.nav;
@@ -592,6 +582,8 @@ export class BotManager {
       if (b.investigate && this.world.time < b.investigateUntil) {
         goal = nav.nearest(b.investigate);
         b.investigate = null;
+      } else if (this.rng.next() < 0.65 && (goal = this.objectiveGoal(me)) >= 0) {
+        // An objective mode: go for the tag, point or flag.
       } else if (this.rng.next() < this.profile.hunt && (goal = this.huntGoal(me)) >= 0) {
         // Hunting: head for where the nearest enemy probably is (a rough guess, not their exact spot).
       } else {

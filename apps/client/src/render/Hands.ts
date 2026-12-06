@@ -54,32 +54,19 @@ export const buildHands = (id: WeaponId): THREE.Mesh => {
 
   // ── Support hand ──
   const s = spec.supportGrip;
-  if (id === "sting") {
-    // Two-handed pistol grip: support palm on the left side wrapping the firing hand.
-    k.box(0.03, 0.085, 0.07, GLOVE, onGrip(g, ang, -0.03, -0.012, 0.012), [ang, 0, 0.12], "static", 0.013);
-    for (let i = 0; i < 3; i++) {
-      const y = -0.004 - i * 0.025;
-      k.capsule(onGrip(g, ang, -0.03, y, -0.025), onGrip(g, ang, 0.02, y, -0.038), 0.0092, GLOVE);
-    }
-    k.capsule(onGrip(g, ang, -0.03, 0.02, -0.01), onGrip(g, ang, -0.02, 0.036, -0.06), 0.0105, GLOVE);
-    const lw = onGrip(g, ang, -0.04, -0.04, 0.05);
-    k.limb(lw, add(lw, [-0.02, -0.02, 0.05]), 0.03, 0.034, CUFF);
-    k.limb(add(lw, [-0.015, -0.015, 0.04]), [g.x - 0.22, g.y - 0.2, g.z + 0.4], 0.037, 0.05, SLEEVE, "static", 14);
-  } else {
-    // C-grip under the handguard: palm below, fingers curled up the right side, thumb over the left.
-    const below = id === "lance" ? -0.004 : 0;
-    k.box(0.062, 0.028, 0.085, GLOVE, [s.x - 0.004, s.y - 0.024 + below, s.z + 0.005], [0, 0, 0.1], "static", 0.012);
-    for (let i = 0; i < 4; i++) {
-      const z = s.z - 0.03 + i * 0.021;
-      k.capsule([s.x + 0.012, s.y - 0.026 + below, z], [s.x + 0.03, s.y - 0.006, z - 0.004], 0.0088, GLOVE);
-      k.capsule([s.x + 0.03, s.y - 0.006, z - 0.004], [s.x + 0.026, s.y + 0.018, z - 0.008], 0.0082, GLOVE_PAD);
-    }
-    k.capsule([s.x - 0.026, s.y - 0.02, s.z + 0.03], [s.x - 0.028, s.y + 0.012, s.z - 0.02], 0.0105, GLOVE);
-    const lw: V3 = [s.x - 0.012, s.y - 0.05, s.z + 0.05];
-    k.limb(lw, add(lw, [-0.012, -0.02, 0.05]), 0.03, 0.034, CUFF);
-    k.box(0.04, 0.012, 0.035, WATCH, add(lw, [-0.008, -0.008, 0.035]), [0.4, 0, 0], "static", 0.004);
-    k.limb(add(lw, [-0.01, -0.016, 0.042]), [s.x - 0.16, s.y - 0.36, s.z + 0.3], 0.037, 0.05, SLEEVE, "static", 14);
+  // C-grip under the handguard: palm below, fingers curled up the right side, thumb over the left.
+  const below = id === "lance" ? -0.004 : 0;
+  k.box(0.062, 0.028, 0.085, GLOVE, [s.x - 0.004, s.y - 0.024 + below, s.z + 0.005], [0, 0, 0.1], "static", 0.012);
+  for (let i = 0; i < 4; i++) {
+    const z = s.z - 0.03 + i * 0.021;
+    k.capsule([s.x + 0.012, s.y - 0.026 + below, z], [s.x + 0.03, s.y - 0.006, z - 0.004], 0.0088, GLOVE);
+    k.capsule([s.x + 0.03, s.y - 0.006, z - 0.004], [s.x + 0.026, s.y + 0.018, z - 0.008], 0.0082, GLOVE_PAD);
   }
+  k.capsule([s.x - 0.026, s.y - 0.02, s.z + 0.03], [s.x - 0.028, s.y + 0.012, s.z - 0.02], 0.0105, GLOVE);
+  const lw: V3 = [s.x - 0.012, s.y - 0.05, s.z + 0.05];
+  k.limb(lw, add(lw, [-0.012, -0.02, 0.05]), 0.03, 0.034, CUFF);
+  k.box(0.04, 0.012, 0.035, WATCH, add(lw, [-0.008, -0.008, 0.035]), [0.4, 0, 0], "static", 0.004);
+  k.limb(add(lw, [-0.01, -0.016, 0.042]), [s.x - 0.16, s.y - 0.36, s.z + 0.3], 0.037, 0.05, SLEEVE, "static", 14);
 
   const geo = k.mergedPart("static")!;
   k.dispose();

@@ -124,31 +124,11 @@ const LAND_TOUCH = 0.26;
 const TOE_GROUND = 0.01;
 /** Share of the slide clip in the legs / hips while sliding (the rest is the crouch pose): a full slide lowers the head to ~0.75 m, the hitbox is a crouch (1.13 m). */
 const SLIDE_MIX = 0.85;
-/**
- * Largest gun-to-aim correction the arms apply (rad). The upper body stays upright and facing the aim (faceUpper),
- * so looking steeply up or down is carried by the arms rather than the spine. The arm residual reaches ~2.1 rad
- * (120 degrees) at the sim's pitch limit (88 degrees) while running sideways / backwards or crouched, so 2.6 keeps the gun on the aim there.
- */
-const IK_MAX = 2.6;
+/** Most the spine bends for the aim pitch (rad); the gun arm carries the rest. */
+const SPINE_PITCH = 0.35;
 const UPPER = /spine|neck|head|shoulder|arm|hand/i;
-/**
- * Upper-body aim facing and head stabilisation (faceUpper / anchorUpper). The Mixamo rifle clips are bladed
- * (shoulders 40-70 degrees right of the facing, the head swinging up to 37 degrees left in the sprint), which read
- * as an operator running turned and looking left, and their hips and lean carry the head 10-30 cm off the capsule
- * the hitboxes use. After the mixer the shoulders and the head are turned to the aim, the torso / head roll is
- * levelled and the head is brought back over the player's position. Gains below 1 leave a little of the clip's motion.
- */
-const FACE_SHOULDER = 1;
-const FACE_HEAD = 0.9;
-const ROLL_CHEST = 0.8;
-const ROLL_HEAD = 0.9;
-/** Head centre ahead of the player's position along the aim (m); the share of its forward / sideways drift taken out. */
-const HEAD_AHEAD = 0;
-const ANCHOR_GAIN = 0.9;
-/** Sideways is only partly taken out: the stride's hip sway would otherwise roll the chest from side to side. */
-const ANCHOR_SIDE = 0.35;
 /** Time constant (s) of the hips' average offset from the player's position (centreHips): longer than a stride, so the sway stays. */
-const HIPS_TAU = 0.4;
+const HIPS_TAU = 0.6;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 /** Seconds the upper-body correction takes to fade out after death. */
 const DEATH_FADE = 0.15;
@@ -267,6 +247,15 @@ const gunWorld = (gun: THREE.Object3D) => {
   return _mGun.multiplyMatrices(gun.parent.matrixWorld, gun.matrix);
 };
 
+// holdOnAim scratch (kept apart from solveTwoBone's own).
+const _hQ = new THREE.Quaternion();
+const _hT = new THREE.Vector3(),
+  _hO = new THREE.Vector3(),
+  _hP = new THREE.Vector3(),
+  _hW = new THREE.Vector3(),
+  _hG = new THREE.Vector3(),
+  _hS = new THREE.Vector3(),
+  _hE = new THREE.Vector3();
 // faceUpper scratch.
 const _fq = new THREE.Quaternion();
 const _fq2 = new THREE.Quaternion();
@@ -388,7 +377,7 @@ const calibrate = (scene: THREE.Group, idle: THREE.AnimationClip | undefined, ai
     const handInv = new THREE.Matrix4().copy(rh.matrixWorld).invert();
     for (const id of Object.keys(WEAPONS) as WeaponId[]) {
       const spec = weaponSpec(id, true);
-      const aLocal = id === "sting" ? new THREE.Vector3(0, 0, -1) : _v2.subVectors(spec.supportGrip, spec.gripRight).normalize().clone();
+      const aLocal = _v2.subVectors(spec.supportGrip, spec.gripRight).normalize().clone();
       const q = new THREE.Quaternion().setFromUnitVectors(aLocal, aWorld);
       // Roll about the barrel so the weapon's top faces up.
       const u = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
@@ -1026,12 +1015,12 @@ export class RiggedAvatar {
     if (!reloading) this.reloadClock = -1;
     else this.reloadClock += dt;
     const reloadP = reloading ? Math.min(1, this.reloadClock / WEAPONS[p.weapon].reloadTime) : 0;
-    this.reloadW = damp(this.reloadW, reloading && p.weapon !== "sting" ? 1 : 0, 12, dt);
-    // Gun on the aim (IK correction below): snap up fast, ease back out.
-    // In matches the gun is always on the crosshair (third-person view: the barrel must point where the
-    // shots go while standing, running or shooting); the lobby model keeps its relaxed idle.
-    const aimWant = !this.showcase || this.holdAim || p.ads > 0.4 || this.sinceShot < 0.8 ? 1 : 0;
-    this.aimW = damp(this.aimW, aimWant, aimWant > this.aimW ? 30 : 8, dt);
+    this.reloadW = damp(this.reloadW, reloading ? 1 : 0, 12, dt);
+    // Gun raised on the aim: standing, crouched, in the air, aiming or just after a shot. Running without
+    // shooting uses the clip's own carry. The lobby model keeps its relaxed idle.
+    const running = p.grounded && !p.sliding && p.crouch < 0.5 && Math.hypot(p.vel.x, p.vel.z) > 2.5;
+    const aimWant = (!this.showcase && !running) || this.holdAim || p.ads > 0.1 || this.sinceShot < 1.2 ? 1 : 0;
+    this.aimW = damp(this.aimW, aimWant, aimWant > this.aimW ? 30 : 7, dt);
     const hitDur = 0.8;
     const hitEnv = this.hitT >= 0 && this.hitT < hitDur ? Math.min(1, this.hitT / 0.06) * (1 - THREE.MathUtils.smoothstep(this.hitT, 0.3, hitDur)) : 0;
     const overH = hitEnv * (1 - this.reloadW);
@@ -1107,108 +1096,116 @@ export class RiggedAvatar {
     this.target.set(key, (this.target.get(key) ?? 0) + w);
   }
 
-  /**
-   * Body facing and weight shift: the legs follow the aim with a short lag (standing
-   * still they only turn once the aim is ~50° off, like a step-turn), the upper body is kept
-   * on the aim by faceUpper, and the body banks into turns and leans with
-   * acceleration. Purely visual: hitboxes stay upright capsules.
-   */
-  private bodyMotion(p: PlayerSnapshot, yaw: number, dt: number) {
-    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-    // The lobby model is posed facing the camera: no leg lag or lean there.
-    if (this.showcase || Number.isNaN(this.bodyYaw) || dt <= 0) {
-      this.bodyYaw = this.lastYaw = yaw;
-      return;
-    }
-    const speed = Math.hypot(p.vel.x, p.vel.z);
-    const moving = THREE.MathUtils.smoothstep(speed, 0.3, 1.6);
-    let diff = wrap(yaw - this.bodyYaw);
-    // Moving: legs catch up quickly. Still: hold until the legs are far off the aim, then turn.
-    const limit = 0.85;
-    // Standing: a step-turn starts once the aim is ~40° off and runs until the feet line up.
-    const still = moving <= 0.05;
-    if (still && Math.abs(diff) > 0.7) this.turning = true;
-    if (!still || Math.abs(diff) < 0.06) this.turning = still && this.turning && Math.abs(diff) >= 0.06;
-    const rate = !still ? 7 + 8 * moving : this.turning ? 6 : 0;
-    if (rate > 0) this.bodyYaw = wrap(this.bodyYaw + diff * (1 - Math.exp(-rate * dt)));
-    diff = wrap(yaw - this.bodyYaw);
-    // Never let the legs fall further behind the aim than the limit (fast flicks drag them along).
-    if (Math.abs(diff) > limit) this.bodyYaw = wrap(yaw - Math.sign(diff) * limit);
-
-    // Turn rate (rad/s) and forward acceleration, both smoothed.
-    const yr = wrap(yaw - this.lastYaw) / dt;
-    this.lastYaw = yaw;
-    this.turnRate = damp(this.turnRate, THREE.MathUtils.clamp(yr, -8, 8), 10, dt);
-    const sy = Math.sin(this.bodyYaw),
-      cy = Math.cos(this.bodyYaw);
-    const fwd = -(sy * p.vel.x + cy * p.vel.z);
-    const acc = (fwd - this.lastFwd) / dt;
-    this.lastFwd = fwd;
-    this.accelS = damp(this.accelS, THREE.MathUtils.clamp(acc, -30, 30), 6, dt);
-    const grounded = p.grounded && !p.sliding ? 1 : 0;
-    // Lean into the turn (stronger at speed), and forward while speeding up.
-    this.bank = damp(this.bank, grounded * THREE.MathUtils.clamp(this.turnRate * speed * 0.005, -0.05, 0.05), 8, dt);
-    this.pitchLean = damp(this.pitchLean, grounded * THREE.MathUtils.clamp(-this.accelS * 0.003, -0.03, 0.02), 6, dt);
+  /** The body faces the aim; the directional clips carry strafing and backpedalling. */
+  private bodyMotion(_p: PlayerSnapshot, yaw: number, _dt: number) {
+    this.bodyYaw = this.lastYaw = yaw;
     this.root.rotation.order = "YXZ";
-    this.root.rotation.set(this.pitchLean, this.bodyYaw, this.bank);
+    this.root.rotation.set(0, yaw, 0);
   }
   private turning = false;
 
-  /** Mixer, then additive aim pitch + recoil through the spine, then the muzzle point. */
+  /**
+   * Mixer, then only what aiming needs on top of the motion-captured pose: the body turns so the gun
+   * points where the player aims (aimBody), the support hand closes on the gun, and the muzzle is read.
+   * Running without shooting is the clip as authored (rifle carried across the body, natural lean).
+   */
   private finish(yaw: number, pitch: number, dt: number) {
-    // The aim pitch below is added on top of the pose. Reset the spine first: with no clip
-    // driving these bones (a posed model) the addition would otherwise pile up every frame.
+    // Reset the bones we add to: with no clip driving them the additions would pile up every frame.
     for (let i = 0; i < this.spine.length; i++) this.spine[i]?.quaternion.copy(this.spineRest[i]);
     this.headBone?.quaternion.copy(this.headRest);
     if (this.rig.Hips && !this.showcase) this.rig.Hips.position.copy(this.hipsRest);
     this.mixer.update(dt);
     if (!this.showcase && this.deathT < 0) this.groundFeet();
-    // The upper-body correction fades out over DEATH_FADE after a kill instead of being cut (the death clip starts
-    // in its own bladed pose, so cutting it snapped the shoulders and head on the first dead frame).
     const alive = this.deathT < 0;
     const fade = alive ? 1 : Math.max(0, 1 - this.deathT / DEATH_FADE);
     if (alive) this.lastPitch = pitch;
     const pitchNow = alive ? pitch : this.lastPitch * fade;
     this.faceGain = fade;
-    if (fade > 0 && !this.showcase) {
-      this.faceUpper(yaw, dt);
-    }
     this.recoil = damp(this.recoil, 0, 18, dt);
     this.flinch = damp(this.flinch, 0, 9, dt);
     this.flinchHead = damp(this.flinchHead, 0, 10, dt);
-    if (fade > 0) {
-      // Only the ancestor chains are refreshed here; the renderer updates the rest.
-      const share = [0.34, 0.4, 0.26];
-      const right = _v1.set(Math.cos(yaw), 0, -Math.sin(yaw));
-      for (let i = 0; i < this.spine.length; i++) {
+    // Keep the hips over the player's position so the drawn operator stays inside its hitboxes.
+    const face = this.faceRest;
+    if (face && fade > 0 && !this.showcase) {
+      face.hips.updateWorldMatrix(true, false);
+      this.centreHips(face.hips, yaw, dt);
+    }
+    if (fade > 0 && !this.showcase) this.aimBody(yaw, pitchNow, this.aimW * fade);
+    if (alive && this.flinch > 0.01) {
+      // Bend back about the horizontal axis across the shot direction (world space).
+      const axis = _v2.set(this.flinchDir.z, 0, -this.flinchDir.x).normalize();
+      for (let i = 1; i <= 2; i++) {
         const b = this.spine[i];
         if (!b?.parent) continue;
-        const ang = pitchNow * share[i] + (i === 1 ? this.recoil * 0.07 * fade : 0);
         b.parent.updateWorldMatrix(true, false);
-        _q2.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld)).invert();
-        const axis = _v2.copy(right).applyQuaternion(_q2).normalize();
-        b.quaternion.premultiply(_q1.setFromAxisAngle(axis, ang));
-      }
-    }
-    if (fade > 0 && !this.showcase) this.anchorUpper(yaw);
-    if (this.deathT < 0 && this.flinch > 0.01) {
-      // Bend back about the horizontal axis across the shot direction (world space).
-      const axis = _v2.set(this.flinchDir.z, 0, -this.flinchDir.x);
-      const bones = [this.spine[1], this.spine[2]];
-      for (let i = 0; i < bones.length; i++) {
-        const b = bones[i];
-        if (!b?.parent) continue;
-        b.parent.updateWorldMatrix(true, false);
-        _q2.setFromRotationMatrix(_m1.extractRotation(b.parent.matrixWorld)).invert();
-        const local = _v1.copy(axis).applyQuaternion(_q2).normalize();
-        b.quaternion.premultiply(_q1.setFromAxisAngle(local, this.flinch * (i === 0 ? 0.16 : 0.12) + (i === 1 ? this.flinchHead * 0.25 : 0)));
+        rotateWorld(b, _q1.setFromAxisAngle(axis, this.flinch * (i === 1 ? 0.16 : 0.12) + (i === 2 ? this.flinchHead * 0.25 : 0)));
       }
     }
     if (alive && !this.showcase) this.plantFeet(dt);
-    if (this.deathT < 0) this.holdOnAim(yaw, pitch);
+    if (alive) this.supportHand(yaw);
     const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
     if (gun) this.muzzleWorld.copy(this.muzzleLocal).applyMatrix4(gunWorld(gun));
   }
+
+  /**
+   * Point the gun along the aim by turning the body as a whole, so arms, gun and head keep the clip's own
+   * relationship (cheek on the stock, both hands on the rifle). Standing, most of the turn is the whole
+   * model (a shooter's bladed stance); moving, the legs keep their direction and the spine takes the turn.
+   * Pitch is carried by the spine, beyond its limit by the gun arm.
+   */
+  private aimBody(yaw: number, pitch: number, w: number) {
+    const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
+    if (!gun || w < 0.01) return;
+    const aimPitch = pitch + this.recoil * 0.016;
+    const barrel = () => _vA.set(0, 0, -1).applyQuaternion(_qA.setFromRotationMatrix(_m1.extractRotation(gunWorld(gun))));
+    this.root.updateWorldMatrix(true, true);
+    let b = barrel();
+    // Yaw error: positive = turn left (about world up).
+    let eYaw = wrapAngle(yaw - Math.atan2(-b.x, -b.z));
+    const still = 1 - THREE.MathUtils.smoothstep(this.groundSpeed, 0.4, 2);
+    if (still > 0.01) {
+      this.root.rotation.y += eYaw * w * still;
+      this.root.updateWorldMatrix(true, true);
+      b = barrel();
+      eYaw = wrapAngle(yaw - Math.atan2(-b.x, -b.z));
+    }
+    const share = [0.3, 0.35, 0.35];
+    const turn = (axis: THREE.Vector3, angle: number) => {
+      for (let i = 0; i < this.spine.length; i++) {
+        const bone = this.spine[i];
+        if (!bone?.parent) continue;
+        bone.parent.updateWorldMatrix(true, false);
+        rotateWorld(bone, _q2.setFromAxisAngle(axis, angle * share[i]));
+      }
+      this.spine[0]?.updateWorldMatrix(true, true);
+    };
+    turn(UP_AXIS, eYaw * w);
+    // Pitch about the aim's right axis (positive = barrel up).
+    const right = _v2.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    b = barrel();
+    const ePitch = aimPitch - Math.asin(THREE.MathUtils.clamp(b.y, -1, 1));
+    turn(right, THREE.MathUtils.clamp(ePitch, -SPINE_PITCH, SPINE_PITCH) * w);
+    // What is left (steep angles, roll in the clip): the gun arm, about the shoulder.
+    const ra = this.rig.RightArm;
+    if (ra?.parent) {
+      b = barrel();
+      const want = _vB.set(-Math.sin(yaw) * Math.cos(aimPitch), Math.sin(aimPitch), -Math.cos(yaw) * Math.cos(aimPitch));
+      ra.parent.updateWorldMatrix(true, false);
+      rotateWorld(ra, _q2.setFromUnitVectors(b, want).slerp(_qYaw.identity(), 1 - w));
+    }
+    // The face follows the gun: turn the head toward the aim yaw.
+    const face = this.faceRest;
+    if (face) {
+      sync(face.neck);
+      sync(face.head);
+      const hf = _vC.copy(face.headF).applyQuaternion(_qA.setFromRotationMatrix(_m1.extractRotation(face.head.matrixWorld)));
+      const eh = THREE.MathUtils.clamp(wrapAngle(yaw - Math.atan2(-hf.x, -hf.z)), -1, 1) * 0.7 * w;
+      turnW(face.neck, _q2.setFromAxisAngle(UP_AXIS, eh * 0.5));
+      sync(face.head);
+      turnW(face.head, _q2.setFromAxisAngle(UP_AXIS, eh * 0.5));
+    }
+  }
+
 
   /**
    * Foot plant IK. The Mixamo locomotion clips skate: measured on the rifle run, the right foot slid ~0.25 m
@@ -1426,147 +1423,38 @@ export class RiggedAvatar {
     };
   }
 
-  /**
-   * Upper body facing and stabilisation, after the mixer and before the aim pitch. The Mixamo rifle clips are
-   * bladed (shoulders 40-70 degrees right of the facing, the head swinging up to 37 degrees left in the sprint),
-   * which read as an operator running turned and looking left, and their hips pump 10-20 cm off the capsule the
-   * hitboxes use. In order (all rotations about world axes, independent of the rig's bone axes; each bone's world
-   * matrix is refreshed only down the chain, parents first):
-   *  1. hips centred on the player's position (centreHips);
-   *  2. shoulder line turned to the aim yaw through the two spine bones, head forward axis through neck and head;
-   *  3. chest and head roll about the aim axis levelled;
-   * Then finish() adds the aim pitch and calls anchorUpper (head brought back over the player's position).
-   * Everything is a function of the current pose, so it is as smooth as the animation itself; the legs keep the
-   * clip's own (bladed / strafing) facing.
-   */
-  private faceUpper(yaw: number, dt: number) {
-    const c = this.faceRest;
-    if (!c) return;
-    const { hips, lower, upper, neck, head } = c;
-    hips.updateWorldMatrix(true, false);
-    this.centreHips(hips, yaw, dt);
-    sync(lower);
-    sync(upper);
-    this.faceYaw(c, yaw);
-    // Level the roll about the aim axis (positive = tilted to the left).
-    const sY = Math.sin(yaw),
-      cY = Math.cos(yaw);
-    const fwd = _fc.set(-sY, 0, -cY);
-    const left = _fd.set(-cY, 0, sY);
-    const rc = rollAbout(c.chestU, upper, fwd, left) * ROLL_CHEST * this.faceGain * 0.5;
-    _fq2.setFromAxisAngle(fwd, rc);
-    turnW(lower, _fq2);
-    turnW(upper, _fq2);
-    sync(neck);
-    sync(head);
-    const rh = rollAbout(c.headU, head, fwd, left) * ROLL_HEAD * this.faceGain;
-    turnW(neck, _fq2.setFromAxisAngle(fwd, rh * 0.4));
-    turnW(head, _fq2.setFromAxisAngle(fwd, rh * 0.6));
-  }
+
+
 
   /**
-   * Head over the body line, after the aim pitch has been added to the spine: the head's centre is brought back over
-   * the player's position by leaning the chest (forward / back about the aim's right axis, sideways about its
-   * axis) with the neck and head taking part of it back so the face stays level, then the yaw is corrected once
-   * more (the lean turned the shoulders and head a few degrees). Looking far up or down would otherwise carry the
-   * head 30-50 cm off the capsule; the gun is on the aim through the arm IK regardless. Softened in the air.
+   * The support hand on the gun (except while reloading): two-bone IK onto the handguard, slid back along the
+   * gun when the handguard is out of the arm's reach, with the clip's own grip orientation.
    */
-  private anchorUpper(yaw: number) {
-    const c = this.faceRest;
-    if (!c) return;
-    const { hips, lower, upper, neck, head } = c;
-    hips.updateWorldMatrix(true, false);
-    sync(lower);
-    sync(upper);
-    sync(neck);
-    sync(head);
-    const sY = Math.sin(yaw),
-      cY = Math.cos(yaw);
-    const fwd = _fc.set(-sY, 0, -cY);
-    const left = _fd.set(-cY, 0, sY);
-    const right = _fe.set(cY, 0, -sY);
-    const w = (1 - 0.5 * this.air) * this.faceGain;
-    // Up to four passes (steep pitches need the extra one); stops early once the head is within 1.5 cm of the line.
-    for (let pass = 0; pass < 4; pass++) {
-      const hc = _fa.copy(c.headC).applyMatrix4(head.matrixWorld);
-      const pv = _fb.setFromMatrixPosition(lower.matrixWorld);
-      const dx = hc.x - this.root.position.x,
-        dz = hc.z - this.root.position.z;
-      const ef = dx * fwd.x + dz * fwd.z - HEAD_AHEAD;
-      const el = dx * left.x + dz * left.z;
-      if (pass >= 2 && Math.abs(ef) < 0.015 && Math.abs(el) < 0.015) break;
-      const lever = Math.max(0.3, hc.y - pv.y);
-      // Head ahead of the line: turn the chest back about the aim's right axis (positive turn = head toward the back);
-      // head to the left: turn it about the aim axis (positive = head toward the right).
-      const pitch = THREE.MathUtils.clamp((ef / lever) * w * ANCHOR_GAIN, -0.9, 0.9);
-      const bank = THREE.MathUtils.clamp((el / lever) * w * ANCHOR_SIDE, -0.22, 0.22);
-      _fq2.setFromAxisAngle(right, pitch * 0.5).premultiply(_fq3.setFromAxisAngle(fwd, bank * 0.5));
-      turnW(lower, _fq2);
-      turnW(upper, _fq2);
-      sync(neck);
-      sync(head);
-      // The neck and head take part of the turn back, so the face keeps looking where the aim points and stays level.
-      _fq2.setFromAxisAngle(right, -pitch * 0.2).premultiply(_fq3.setFromAxisAngle(fwd, -bank * 0.5));
-      turnW(neck, _fq2);
-      turnW(head, _fq2);
-    }
-    this.faceYaw(c, yaw);
-  }
-
-  /** Shoulder line, then head forward, turned to the aim yaw (see faceUpper); the upper spine's world matrix must be current. */
-  private faceYaw(c: NonNullable<RiggedAvatar["faceRest"]>, yaw: number) {
-    const { lower, upper, neck, head, leftArm, rightArm } = c;
-    for (let i = 0; i < leftArm.length; i++) sync(leftArm[i]);
-    for (let i = 0; i < rightArm.length; i++) sync(rightArm[i]);
-    const p0 = _fa.setFromMatrixPosition(leftArm[leftArm.length - 1].matrixWorld);
-    const p1 = _fb.setFromMatrixPosition(rightArm[rightArm.length - 1].matrixWorld);
-    const es = wrapAngle(Math.atan2(-(p1.z - p0.z), p1.x - p0.x) - c.shoulderYaw - yaw);
-    _fq2.setFromAxisAngle(UP_AXIS, -es * FACE_SHOULDER * this.faceGain * 0.5);
-    turnW(lower, _fq2);
-    turnW(upper, _fq2);
-    sync(neck);
-    sync(head);
-    const hf = _fa.copy(c.headF).applyQuaternion(_fq.setFromRotationMatrix(_m1.extractRotation(head.matrixWorld)));
-    const eh = wrapAngle(Math.atan2(-hf.x, -hf.z) - yaw);
-    _fq2.setFromAxisAngle(UP_AXIS, -eh * FACE_HEAD * this.faceGain * 0.5);
-    turnW(neck, _fq2);
-    turnW(head, _fq2);
-  }
-
-  /**
-   * Hands on the gun. The clips already carry the rifle, so this is only a correction:
-   *  - aiming / firing (aimW): the gun's world rotation is compared with the aim (yaw, pitch,
-   *    no roll) and the residual, limited to IK_MAX, is applied to the right arm about the
-   *    shoulder (the hand carries the gun, so the gun lands exactly on the aim);
-   *  - always (except while reloading): the left hand goes back onto the handguard (the pistol's
-   *    support grip) with two-bone IK, since the clips' hands only roughly fit this weapon.
-   */
-  private holdOnAim(yaw: number, pitch: number) {
+  private supportHand(yaw: number) {
     const R = this.rig;
     const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
-    const ra = R.RightArm,
-      la = R.LeftArm,
+    const la = R.LeftArm,
       lf = R.LeftForeArm,
       lh = R.LeftHand;
-    if (!gun || !ra || !la || !lf || !lh || !this.currentWeapon) return;
-    const wR = this.aimW * (1 - this.reloadW);
+    if (!gun || !la || !lf || !lh || !this.currentWeapon) return;
     const wL = 1 - this.reloadW;
-    this.aimError = 0;
-    if (wR > 0.01) {
-      const aimQ = _qAim.setFromEuler(_eAim.set(pitch + this.recoil * 0.016, yaw, 0, "YXZ"));
-      // Residual: aim · gun⁻¹ (a world rotation), clamped, then weighted.
-      gunWorld(gun).decompose(_vA, _qA, _vScl);
-      const resid = _qB.copy(aimQ).multiply(_qA.invert());
-      if (resid.w < 0) resid.set(-resid.x, -resid.y, -resid.z, -resid.w);
-      this.aimError = 2 * Math.acos(Math.min(1, resid.w));
-      const k = Math.min(1, IK_MAX / Math.max(1e-6, this.aimError)) * wR;
-      resid.slerp(_qYaw.identity(), 1 - k);
-      rotateWorld(ra, resid);
-    }
+    gunWorld(gun);
     if (wL > 0.01) {
       this.ikSave[0].copy(la.quaternion);
       this.ikSave[1].copy(lf.quaternion);
       const support = _vB.copy(weaponSpec(this.currentWeapon, true).supportGrip).applyMatrix4(gunWorld(gun));
+      // Out of the arm's reach (long handguards): slide the hand back along the gun until it can close on it.
+      la.updateWorldMatrix(true, false);
+      lh.updateWorldMatrix(true, true);
+      const shoulder = _hS.setFromMatrixPosition(la.matrixWorld);
+      const elbow = _hE.setFromMatrixPosition(lf.matrixWorld);
+      const reach = shoulder.distanceTo(elbow) + elbow.distanceTo(_hW.setFromMatrixPosition(lh.matrixWorld)) + 0.045;
+      const grip = _hG.copy(weaponSpec(this.currentWeapon, true).gripRight).applyMatrix4(gunWorld(gun));
+      const along = _hO.subVectors(support, grip);
+      for (let t = 1; t >= 0.15; t -= 0.05) {
+        support.copy(grip).addScaledVector(along, t);
+        if (support.distanceTo(shoulder) <= reach) break;
+      }
       const yawQ = _qYaw.setFromAxisAngle(_vUp.set(0, 1, 0), yaw);
       _vPole.set(-0.6, -0.8, 0.1).applyQuaternion(yawQ);
       // The support point is where the palm closes on the gun, not where the wrist goes: solve the wrist
@@ -1717,7 +1605,6 @@ export class RiggedAvatar {
     else this.reloadClock += dt;
     const rp = reloading ? Math.min(1, this.reloadClock / WEAPONS[p.weapon].reloadTime) : 0;
     const rdip = reloading ? Math.sin(Math.PI * Math.min(1, rp * 1.1)) : 0;
-    const isPistol = p.weapon === "sting";
     const chest = this.spine[1] ?? R.Spine;
     const gun = this.currentWeapon ? this.weapons.get(this.currentWeapon) : null;
     if (chest && gun && R.RightArm && R.RightForeArm && R.RightHand && R.LeftArm && R.LeftForeArm && R.LeftHand) {
@@ -1726,7 +1613,7 @@ export class RiggedAvatar {
       const chestW = new THREE.Vector3().setFromMatrixPosition(chest.matrixWorld);
       const pivot = this.root.worldToLocal(chestW.clone()).add(_v3.set(0, 0.12, 0)); // shoulder line, avatar space
       const sprint = this.sprintS * (1 - this.adsS);
-      const hold = isPistol ? new THREE.Vector3(0.03, 0.12 + this.adsS * 0.08, -0.48) : new THREE.Vector3(0.1 - this.adsS * 0.08, 0.06 + this.adsS * 0.08, -0.36);
+      const hold = new THREE.Vector3(0.1 - this.adsS * 0.08, 0.06 + this.adsS * 0.08, -0.36);
       hold.y -= sprint * 0.14 + rdip * 0.08;
       hold.z += this.recoil * 0.035 + sprint * 0.1;
       const aimQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch - sprint * 0.75 - rdip * 0.3 + this.recoil * 0.05, sprint * 0.55, sprint * 0.3 + rdip * 0.45, "YXZ"));
@@ -1744,10 +1631,10 @@ export class RiggedAvatar {
       R.RightHand.parent!.updateWorldMatrix(true, false);
       _pq.setFromRotationMatrix(_m1.extractRotation(R.RightHand.parent!.matrixWorld)).invert();
       R.RightHand.quaternion.copy(_pq.multiply(hQuat));
-      // Left hand on the handguard (or the pistol's support grip); to the magwell while reloading.
+      // Left hand on the handguard; to the magwell while reloading.
       const spec = weaponSpec(p.weapon, true);
       const support = spec.supportGrip.clone();
-      if (reloading && !isPistol) support.lerp(_v3.set(0, -0.12, -0.08), Math.sin(Math.PI * Math.min(1, rp * 1.2)));
+      if (reloading) support.lerp(_v3.set(0, -0.12, -0.08), Math.sin(Math.PI * Math.min(1, rp * 1.2)));
       const leftTarget = support.applyMatrix4(G);
       solveTwoBone(R.LeftArm, R.LeftForeArm, R.LeftHand, leftTarget, poleL);
     }
