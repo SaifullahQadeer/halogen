@@ -181,6 +181,9 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
         ? [
       h(
         "div",
+        { class: "pl-scroll" },
+      h(
+        "div",
         { class: "pl-card" },
         h("h2", null, "Match settings"),
         h("div", { class: "pl-maps" }, ...maps),
@@ -197,6 +200,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
         h("h2", null, "Invite"),
         ...(invites.length ? invites : [h("p", { class: "pl-hint" }, "No one is in the menu yet. Players show up here once the game has loaded for them: or send them the link with Copy Link.")]),
         h("div", { class: "pl-join" }, codeInput, h("button", { attrs: { type: "button", disabled: v.busy }, onclick: joinCode }, "Join")),
+      ),
       ),
         ]
         : []),

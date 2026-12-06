@@ -1306,3 +1306,10 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .loading .step { font-size: 14px; }
 
 .pl-hint { margin: 2px 0 10px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+
+/* The host's settings and invites scroll inside the side column; Public / Leave / Start stay pinned and visible. */
+.pl-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+.pl-scroll > .pl-card { flex: none; }
+.pl-actions { flex: none; margin-top: auto; }
+.pl-side { height: 100%; }
+@media (max-height: 760px) { .pl-opt { height: 32px; font-size: 14px; } .pl-map { max-height: 74px; } }
