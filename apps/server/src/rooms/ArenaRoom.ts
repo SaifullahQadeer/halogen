@@ -6,6 +6,7 @@ import {
   DEFAULT_MATCH,
   GameWorld,
   isValidLoadout,
+  LOADOUT_WEAPONS,
   MAPS,
   MAX_PLAYERS,
   botsToFill,
@@ -658,6 +659,7 @@ const sanitize = (raw: unknown, tick: number): InputCommand | null => {
   cmd.yaw = Q.wrapAngle(finite(r.yaw));
   cmd.pitch = Math.max(-1.55, Math.min(1.55, finite(r.pitch)));
   cmd.buttons = finite(r.buttons) & 0xff;
+  if (typeof r.weapon === "number" && Number.isInteger(r.weapon) && r.weapon >= 0 && r.weapon < LOADOUT_WEAPONS.length) cmd.weapon = r.weapon;
   // Lag compensation window is bounded server-side regardless of what the client claims.
   if (typeof r.viewTick === "number" && Number.isFinite(r.viewTick)) {
     cmd.viewTick = Math.max(tick - MAX_REWIND_TICKS, Math.min(tick, r.viewTick));

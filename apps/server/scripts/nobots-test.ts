@@ -3,7 +3,9 @@
  * back to "Auto" fills the mode again. Usage: tsx scripts/nobots-test.ts
  */
 import { Client, type Room } from "@colyseus/sdk";
-import { Msg } from "@halogen/shared";
+import { LOADOUT_WEAPONS, Msg, WEAPONS, type WeaponId } from "@halogen/shared";
+
+const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 import { createGameServer } from "../src/app";
 
 const fail: string[] = [];
@@ -20,7 +22,7 @@ const waitFor = async (cond: () => boolean, ms = 3000) => {
 interface S {
   phase: string;
   botsOff: boolean;
-  players: { forEach(cb: (p: { isBot: boolean; color: number }, id: string) => void): void };
+  players: { forEach(cb: (p: { isBot: boolean; color: number; weapon: number }, id: string) => void): void; get(id: string): { weapon: number } | undefined };
 }
 const st = (r: Room) => r.state as unknown as S;
 const count = (r: Room) => {
@@ -58,6 +60,18 @@ const play = async (off: boolean) => {
   check(await waitFor(() => st(host).phase === "live"), "the match starts");
   await sleep(300);
   const n = count(host);
+  if (off) {
+    // Keys 1-5 / wheel: the wanted gun travels with the input and the server swaps it.
+    const want = LOADOUT_WEAPONS.indexOf("lance");
+    let seq = 0;
+    for (let i = 0; i < 20; i++) {
+      friend.send(Msg.Input, { cmds: [{ seq: ++seq, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: 0, weapon: want }] });
+      await sleep(33);
+    }
+    await sleep(200);
+    const got = WEAPON_IDS[st(host).players.get(friend.sessionId)?.weapon ?? -1];
+    check(got === "lance", `the server swaps the friend's gun on request (${got})`);
+  }
   await friend.leave(true);
   await host.leave(true);
   return n;

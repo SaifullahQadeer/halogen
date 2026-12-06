@@ -1,4 +1,5 @@
-import { isTeamMode, MAPS, MODES, teamIndex, type MatchMode } from "@halogen/shared";
+import { isTeamMode, LOADOUT_WEAPONS, MAPS, MODES, teamIndex, WEAPONS, type MatchMode, type WeaponId } from "@halogen/shared";
+import { gunThumb } from "../render/GunThumbs";
 import { copyText } from "./share";
 import { h } from "./dom";
 
@@ -12,6 +13,9 @@ export interface PrivateLobbyView {
   /** The host turned the bots off: only the people in the group play. */
   noBots: boolean;
   mapId: string;
+  /** The gun you start the match with (change it in the match with 1-5 or the mouse wheel). */
+  gun: WeaponId;
+  gunFinish: Record<string, string | undefined>;
   /** Seconds, 0 = none. */
   timeLimit: number;
   /** Link friends open to land in this group. */
@@ -34,6 +38,7 @@ export interface PrivateLobbyActions {
   pickMode(mode: MatchMode): void;
   pickTime(seconds: number): void;
   pickBots(off: boolean): void;
+  pickGun(id: WeaponId): void;
   invite(id: string): void;
   /** Leave this group and join another by its code. */
   joinCode(code: string): void;
@@ -97,6 +102,19 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
       ? "You are ready: waiting for the host to start"
       : "You are not ready: press Ready when you are set";
   const readyState = host ? (v.readyCount === v.memberCount ? "rdy" : "nrdy") : v.meReady ? "rdy" : "nrdy";
+
+  // Everyone picks their own gun before the match; keys 1-5 and the wheel swap it in the match.
+  const guns = LOADOUT_WEAPONS.map((id, i) => {
+    const img = h("img", { class: "w-shot", attrs: { alt: "", draggable: "false" } });
+    void gunThumb(id, v.gunFinish[id] ?? "factory").then((src) => (src ? (img.src = src) : img.remove()));
+    return h(
+      "button",
+      { class: `ws-tile${id === v.gun ? " on" : ""}`, attrs: { type: "button", "aria-pressed": String(id === v.gun) }, onclick: () => act.pickGun(id) },
+      h("span", { class: "ws-key" }, String(i + 1)),
+      h("span", { class: "ws-pic" }, img),
+      h("b", null, WEAPONS[id].name),
+    );
+  });
 
   let copied: ReturnType<typeof setTimeout> | null = null;
   const copy = h("button", {
@@ -165,6 +183,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
       ),
       h("div", { class: `pl-teams${tdm ? "" : " ffa"}` }, ...teams),
       h("div", { class: `pl-status ${readyState}` }, h("i"), h("span", null, status)),
+      h("div", { class: "pl-guns" }, h("small", null, "Your gun · swap in the match with 1-5 or the mouse wheel"), h("div", { class: "pl-gun-row" }, ...guns)),
       h(
         "div",
         { class: "pl-tools" },

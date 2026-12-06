@@ -112,6 +112,25 @@ export class SimPlayer {
     return out;
   }
 
+  /** Ammo and fire mode of the guns put away (so swapping back keeps the rounds left). */
+  held: Partial<Record<WeaponId, { ammo: number; mode: number }>> = {};
+
+  /** Take another gun out: the one in hand is put away with its rounds, the new one has to be drawn. */
+  switchWeapon(id: WeaponId) {
+    if (id === this.gun.id) return;
+    this.held[this.gun.id] = { ammo: this.gun.ammo, mode: this.gun.mode };
+    const kept = this.held[id];
+    this.loadout = { weapon: id };
+    this.gun = { id, ammo: kept?.ammo ?? WEAPONS[id].magSize, mode: kept?.mode ?? 0 };
+    this.drawTimer = WEAPONS[id].drawTime;
+    this.reloadTimer = -1;
+    this.cooldown = 0;
+    this.fireBuffer = 0;
+    this.burstLeft = 0;
+    this.sprayIndex = 0;
+    this.ads = 0;
+  }
+
   applyLoadout(l: Loadout) {
     this.loadout = { ...l };
     this.gun = { id: l.weapon, ammo: WEAPONS[l.weapon].magSize, mode: 0 };

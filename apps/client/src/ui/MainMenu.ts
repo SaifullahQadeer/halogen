@@ -362,6 +362,8 @@ export class MainMenu {
         members: g.members,
         mode: g.mode,
         noBots: !!g.st.botsOff,
+        gun: this.settings.data.loadout.weapon,
+        gunFinish: this.settings.data.gunFinish,
         mapId: g.st.mapId ?? m.mapId,
         timeLimit: g.st.timeLimit ?? m.timeLimit,
         link: `${base}/?group=${room.roomId}`,
@@ -387,6 +389,7 @@ export class MainMenu {
         pickMap: (id) => setMatch((x) => (x.mapId = id)),
         pickMode: (mode) => setMatch((x) => (x.mode = mode)),
         pickTime: (seconds) => setMatch((x) => (x.timeLimit = seconds)),
+        pickGun: (id) => this.settings.update((x) => (x.loadout = { weapon: id })),
         pickBots: (off) => room.send(Msg.LobbySettings, { botFill: off ? 0 : -1 }),
         invite: (id) => {
           if (!o.sendInvite(id, room.roomId)) return;

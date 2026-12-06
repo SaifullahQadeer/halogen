@@ -14,7 +14,7 @@ import {
   type PlayerSnapshot,
   type WorldSnapshot,
 } from "../protocol";
-import { falloffScale, isValidLoadout, WEAPONS, type Loadout, type FireMode, type WeaponId } from "../weapons";
+import { falloffScale, isValidLoadout, LOADOUT_WEAPONS, WEAPONS, type Loadout, type FireMode, type WeaponId } from "../weapons";
 import { currentSpread, LagHistory, pelletDirection, traceShot, type HitboxPose } from "./Combat";
 import { simulateMovement, syncCollider } from "./Movement";
 import { PhysicsWorld } from "./PhysicsWorld";
@@ -424,6 +424,11 @@ export class GameWorld {
 
   // ── Weapons ─────────────────────────────────────────────────────────
   private updateWeapons(p: SimPlayer, cmd: InputCommand, pressed: number, dt: number) {
+    // Keys 1-5 / the wheel: take the wanted gun out (any time you are alive).
+    if (cmd.weapon !== undefined && p.alive && !p.pending) {
+      const want = LOADOUT_WEAPONS[cmd.weapon];
+      if (want && want !== p.gun.id) p.switchWeapon(want);
+    }
     const w = p.weapon;
     const rt = p.gun;
     const shell = w.shellReload;
@@ -717,6 +722,7 @@ export class GameWorld {
 
   /** `home`: team modes pick only spawns on the team's own side (lobby, match start). */
   private spawn(p: SimPlayer, home = false) {
+    p.held = {};
     p.gun.ammo = WEAPONS[p.gun.id].magSize;
     const s = this.pickSpawn(p, home || this.phase === "waiting");
     p.pos = { ...s.pos };

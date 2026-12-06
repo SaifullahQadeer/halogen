@@ -1313,3 +1313,14 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .pl-actions { flex: none; margin-top: auto; }
 .pl-side { height: 100%; }
 @media (max-height: 760px) { .pl-opt { height: 32px; font-size: 14px; } .pl-map { max-height: 74px; } }
+
+.pl-guns { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; background: rgba(18, 19, 21, 0.9); border: 1px solid rgba(255, 255, 255, 0.07); }
+.pl-guns small { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+.pl-gun-row { display: flex; gap: 10px; }
+.pl-gun-row .ws-tile { padding: 18px 6px 10px; }
+.pl-gun-row .ws-pic { height: 54px; }
+@media (max-height: 760px) { .pl-gun-row .ws-pic { height: 40px; } .pl-gun-row .ws-tile { padding: 16px 6px 8px; gap: 4px; } }
+
+/* Short windows: the left column scrolls instead of its rows overlapping. */
+.pl-main-col { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+.pl-main-col > * { flex-shrink: 0; }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Btn, HITBOX, MOVE, PLAYER, TEAM_NAMES, TICK_DT, WEAPONS, teamIndex, hitTestPose, headCenter, SLIDE_BODY_DROP, lerp, lerpAngle, type GameEvent, type InputCommand, type MaterialId, type PlayerSnapshot, type WeaponId, type MatchPhase, type WorldSnapshot, isTeamMode } from "@halogen/shared";
+import { Btn, HITBOX, LOADOUT_WEAPONS, MOVE, PLAYER, TEAM_NAMES, TICK_DT, WEAPONS, teamIndex, hitTestPose, headCenter, SLIDE_BODY_DROP, lerp, lerpAngle, type GameEvent, type InputCommand, type MaterialId, type PlayerSnapshot, type WeaponId, type MatchPhase, type WorldSnapshot, isTeamMode } from "@halogen/shared";
 import type { AudioEngine } from "../audio/AudioEngine";
 import type { Input } from "../core/Input";
 import { MoveTuning } from "../core/MoveTuning";
@@ -224,12 +224,46 @@ export class ClientGame {
         this.minimap.visible = d.minimap;
       }),
     );
+    // Gun in hand: the one picked in the lobby; keys 1-5 and the wheel take another out.
+    this.wantWeapon = Math.max(0, LOADOUT_WEAPONS.indexOf(settings.data.loadout.weapon));
+    const onKey = (e: KeyboardEvent) => {
+      if (!this.input.enabled || e.repeat) return;
+      const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+      if (n && Number(n[1]) <= LOADOUT_WEAPONS.length) this.pickWeapon(Number(n[1]) - 1);
+    };
+    let wheelAt = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!this.input.enabled || Math.abs(e.deltaY) < 1) return;
+      const now = performance.now();
+      if (now - wheelAt < 140) return;
+      wheelAt = now;
+      const n = LOADOUT_WEAPONS.length;
+      this.pickWeapon((this.wantWeapon + (e.deltaY > 0 ? 1 : -1) + n) % n);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    this.unsub.push(
+      () => window.removeEventListener("keydown", onKey),
+      () => window.removeEventListener("wheel", onWheel),
+    );
     this.phaseSeen = this.cur.phase;
     this.pendingSeen = this.pickingTeam(me);
     if (this.cur.phase === "waiting") this.showLobby();
     else if (this.pendingSeen) this.enterPending();
     else this.showOverlay(clickToPlay("Click to deploy", this.subtitle(), () => this.engage()));
     session.onConnection = (state, detail) => this.onConnection(state, detail);
+  }
+
+  /** Index into LOADOUT_WEAPONS of the gun the player wants in hand (sent with every command). */
+  private wantWeapon = 0;
+
+  private pickWeapon(i: number) {
+    const id = LOADOUT_WEAPONS[i];
+    if (!id || i === this.wantWeapon) return;
+    this.wantWeapon = i;
+    // The next match starts with it too.
+    this.settings.update((d) => (d.loadout = { weapon: id }));
+    this.hud.info(`${i + 1} · ${WEAPONS[id].name}`);
   }
 
   private subtitle() {
@@ -605,6 +639,7 @@ export class ClientGame {
       yaw: click ? click.yaw : this.aimCorrected ? this.aimYaw : this.yaw,
       pitch: click ? click.pitch : this.aimCorrected ? this.aimPitch : this.pitch,
       buttons,
+      weapon: this.wantWeapon,
       viewTick: this.cur.tick,
     };
   }

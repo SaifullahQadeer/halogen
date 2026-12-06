@@ -30,6 +30,8 @@ export interface InputCommand {
   yaw: number;
   pitch: number;
   buttons: number;
+  /** The gun the player wants in hand: an index into LOADOUT_WEAPONS (keys 1-5, mouse wheel). */
+  weapon?: number;
   /**
    * Server tick (may be fractional) at which the client was rendering remote
    * players when this command was issued — the server rewinds hitboxes to it.
