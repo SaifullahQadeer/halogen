@@ -25,6 +25,8 @@ import { TeamPick } from "../ui/TeamPick";
 
 export interface ClientGameCallbacks {
   onExit: () => void;
+  /** The group's match is over and its lobby is open again: go back to the private lobby screen. */
+  onGroupLobby?: () => void;
   onPlayAgain: () => void;
 }
 
@@ -415,6 +417,11 @@ export class ClientGame {
     this.minimap.reset();
       this.death.hide();
       this.gfx.showViewmodel = true;
+      if (this.session.online && this.cb.onGroupLobby && was !== "waiting") {
+        // The group's lobby lives on the menu's private lobby screen, not in a window over the arena.
+        this.cb.onGroupLobby();
+        return;
+      }
       if (!this.input.engaged) this.showLobby();
       else this.hideOverlay();
     } else if (phase === "live" && was === "waiting") {

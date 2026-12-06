@@ -108,8 +108,8 @@ export class App {
       const ticker = window.setInterval(showDownload, 150);
       try {
         TextureLibrary.painted = this.settings.data.paintedStyle;
-        await this.gfx.materials.tex.preloadPhotos(() => undefined);
-        await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
+        // Photos and every model load at the same time (they used to go one after the other).
+        await Promise.all([this.gfx.materials.tex.preloadPhotos(() => undefined), ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
       } finally {
         window.clearInterval(ticker);
       }
@@ -390,6 +390,7 @@ export class App {
   private runSession(session: Session) {
     const game = new ClientGame(this.gfx, session, this.settings, this.input, this.audio, this.ui, {
       onExit: () => this.endMatch(false, session.online),
+      onGroupLobby: () => this.backToGroup(session),
       onPlayAgain: () => this.endMatch(true, session.online),
     });
     this.menu?.dispose();
@@ -400,6 +401,15 @@ export class App {
     this.stage = null;
     this.game = game;
     this.state = "match";
+  }
+
+  /** A group's match ended: back to Home with the same room open as the private lobby. */
+  private backToGroup(session: Session) {
+    const room = session.detach?.() as Room | undefined;
+    this.game?.dispose();
+    this.game = null;
+    this.showMenu("play");
+    if (room) this.menu?.resumeGroup(room);
   }
 
   private endMatch(again: boolean, online: boolean) {

@@ -134,20 +134,20 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 12,
+  version: 13,
   playerName: "Operator",
-  sensitivity: 4.5,
+  sensitivity: 3.5,
   sensitivityY: 1.0,
   adsSensitivity: 0.85,
   invertY: false,
-  fov: 85,
+  fov: 100,
   toggleCrouch: false,
   toggleAds: false,
   toggleSprint: false,
   viewBob: true,
   paintedStyle: true,
   damageNumbers: true,
-  tracers: true,
+  tracers: false,
   showFps: false,
   thirdPerson: false,
   minimap: true,
@@ -243,6 +243,13 @@ export class Settings {
     // v11: first person is the default view; existing players are moved to it once (V still switches).
     if (stored && v < 11) {
       this.data.thirdPerson = false;
+      this.save();
+    }
+    // v13: bullet trails are off, the field of view 100 and the sensitivity 3.5; existing players are moved once.
+    if (stored && v < 13) {
+      this.data.tracers = false;
+      this.data.fov = 100;
+      this.data.sensitivity = 3.5;
       this.save();
     }
     // v12: one gun per player: the old primary weapon becomes the gun.

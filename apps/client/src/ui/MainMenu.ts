@@ -224,6 +224,11 @@ export class MainMenu {
     else this.cb.onJoinOnline(room);
   }
 
+  /** Back from a match: sit in the same group's private lobby again. */
+  resumeGroup(room: Room) {
+    this.enterGroup(room);
+  }
+
   private enterGroup(room: Room) {
     this.leaveGroupHandlers();
     this.group = room;

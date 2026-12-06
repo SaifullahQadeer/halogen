@@ -739,9 +739,17 @@ export class NetworkSession implements Session {
     return this.room.roomId;
   }
 
+  private detached = false;
+
+  /** Hand the joined room back (to the group lobby) without leaving it. */
+  detach() {
+    this.detached = true;
+    return this.room;
+  }
+
   dispose() {
     this.closed = true;
-    void this.room.leave(true).catch(() => undefined);
+    if (!this.detached) void this.room.leave(true).catch(() => undefined);
     this.pred.dispose();
   }
 }

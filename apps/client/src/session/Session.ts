@@ -43,6 +43,8 @@ export interface Session {
   setLobbySettings?(s: Partial<LobbySettings>): void;
   /** Connection lifecycle notifications (online sessions). */
   onConnection?: (state: "unstable" | "restored" | "lost", detail?: string) => void;
+  /** Online: stop playing but keep the room joined (the group lobby takes it over); returns the room. */
+  detach?(): unknown;
   dispose(): void;
 }
 
