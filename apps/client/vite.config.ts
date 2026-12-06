@@ -111,9 +111,32 @@ const versionFile = (): Plugin => ({
   },
 });
 
+/**
+ * dist/asset-manifest.json: the total size of everything the build ships, so the loading screen can show
+ * a real download percentage (core/DownloadTracker.ts).
+ */
+const assetManifest = (): Plugin => ({
+  name: "halogen-asset-manifest",
+  apply: "build",
+  closeBundle() {
+    const dist = path.resolve(here, "dist");
+    let bytes = 0;
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (!/\.map$|^(asset-manifest|version)\.json$/.test(e.name)) bytes += fs.statSync(full).size;
+      }
+    };
+    if (!fs.existsSync(dist)) return;
+    walk(dist);
+    fs.writeFileSync(path.join(dist, "asset-manifest.json"), JSON.stringify({ bytes }));
+  },
+});
+
 export default defineConfig(({ command }) => ({
   define: { __BUILD_ID__: JSON.stringify(command === "build" ? BUILD_ID : "dev") },
-  plugins: [assetTools(), versionFile()],
+  plugins: [assetTools(), versionFile(), assetManifest()],
   server: { port: 5173, strictPort: false },
   preview: { port: 4173 },
   build: {

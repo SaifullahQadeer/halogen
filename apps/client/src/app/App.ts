@@ -7,6 +7,7 @@ import { AudioEngine } from "../audio/AudioEngine";
 import { MoveTuning } from "../core/MoveTuning";
 import { MapModels } from "../render/MapModels";
 import { FpRig } from "../render/FpRig";
+import { DownloadTracker } from "../core/DownloadTracker";
 import { Input } from "../core/Input";
 import { Settings } from "../core/Settings";
 import { ClientGame } from "../game/ClientGame";
@@ -70,18 +71,23 @@ export class App {
   async start() {
     const bar = h("i");
     const step = h("div", { class: "step" }, "Initialising");
-    const loading = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "bar" }, bar), step);
+    const pct = h("div", { class: "pct" }, "0%");
+    const loading = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "bar" }, bar), pct, step);
     this.ui.append(loading);
     const served = servedByGameServer().catch(() => false);
-    const progress = async (p: number, label: string) => {
+    const show = (p: number) => {
       bar.style.width = `${Math.round(p * 100)}%`;
+      pct.textContent = `${Math.round(p * 100)}%`;
+    };
+    const progress = async (p: number, label: string) => {
+      show(p);
       step.textContent = label;
       await nextFrame();
     };
     try {
-      await progress(0.1, "Starting physics");
+      await progress(0.05, "Starting physics");
       await initPhysics();
-      await progress(0.3, "Creating renderer");
+      await progress(0.12, "Creating renderer");
       this.gfx = new GameRenderer(this.canvas);
       this.input = new Input(this.settings, this.canvas);
       // Controller: D-pad / stick / A move through the lobby menus (in a match ClientGame drives its overlays).
@@ -92,19 +98,28 @@ export class App {
         const q = this.gfx.suggestedQuality();
         this.settings.update((d) => (d.quality = q));
       }
-      await progress(0.4, "Loading textures");
-      TextureLibrary.painted = this.settings.data.paintedStyle;
-      await this.gfx.materials.tex.preloadPhotos((f) => {
-        bar.style.width = `${Math.round((0.4 + f * 0.1) * 100)}%`;
-      });
-      await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
+      // Downloading takes the middle of the bar, filled by the real share of the game's files received.
+      const downloads = new DownloadTracker();
+      const showDownload = () => {
+        show(0.15 + downloads.fraction() * 0.55);
+        step.textContent = downloads.label();
+      };
+      showDownload();
+      const ticker = window.setInterval(showDownload, 150);
+      try {
+        TextureLibrary.painted = this.settings.data.paintedStyle;
+        await this.gfx.materials.tex.preloadPhotos(() => undefined);
+        await Promise.all([ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
+      } finally {
+        window.clearInterval(ticker);
+      }
       GunLibrary.applyFinishes(this.settings.data.gunFinish);
-      await progress(0.5, "Generating materials & map");
+      await progress(0.72, "Building the map");
       if (!MAPS[this.settings.data.match.mapId]) this.settings.update((d) => (d.match.mapId = "arena"));
       this.map = getMap(this.settings.data.match.mapId);
       this.gfx.loadMap(this.map);
       this.gfx.setQuality(this.settings.data.quality, this.settings.data.renderScale, this.settings.data.dynamicResolution, this.settings.data.antiAliasing);
-      await progress(0.75, "Compiling shaders");
+      await progress(0.8, "Compiling shaders (the first time takes a moment)");
       // Warm every shader/texture (incl. a sample combatant) so nothing compiles mid-fight.
       // Rigged operators (Mixamo GLBs) when installed; the procedural ones otherwise.
       const lib = await OperatorLibrary.load().catch((e) => (console.warn("operators:", e), null));

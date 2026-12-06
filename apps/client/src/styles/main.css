@@ -1302,3 +1302,5 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .obj-status .os-flag { display: flex; flex-direction: column; gap: 1px; min-width: 130px; padding: 6px 14px; background: rgba(14, 15, 17, 0.82); border: 1px solid rgba(255, 255, 255, 0.1); border-top: 3px solid var(--om); }
 .obj-status .os-flag small { font-size: 10px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
 .obj-status .os-flag b { font-family: var(--font-display); font-size: 14px; letter-spacing: 0.06em; color: #fff; }
+.loading .pct { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: 0.06em; color: var(--text); font-variant-numeric: tabular-nums; }
+.loading .step { font-size: 14px; }
