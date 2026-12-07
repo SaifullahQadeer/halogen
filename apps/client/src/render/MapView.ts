@@ -123,6 +123,7 @@ export class MapView {
     if (model) {
       const copy = model.clone();
       copy.userData.shared = true;
+      if (map.modelOffset) copy.position.set(...map.modelOffset);
       this.group.add(copy);
     }
     const buckets = new Map<string, Bucket>();

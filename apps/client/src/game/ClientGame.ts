@@ -803,13 +803,18 @@ export class ClientGame {
    * dynamic resolution can't help (off, or already at its floor), drop one
    * graphics preset (or switch dynamic resolution on at Low) and say so.
    */
+  private guardClock = 0;
   private guardFrameRate(dt: number) {
     if (!this.started || this.paused || document.hidden) return;
-    this.slowTime = dt > 1 / 45 ? this.slowTime + dt : Math.max(0, this.slowTime - dt * 2);
+    // The first seconds of a match hitch while shaders and models settle: not a reason to lower the graphics for good.
+    this.guardClock += dt;
+    if (this.guardClock < 15) return;
+    // One long hitch counts for at most 50 ms; it takes steady slowness (4 s of it) to step down.
+    this.slowTime = dt > 1 / 45 ? this.slowTime + Math.min(dt, 0.05) : Math.max(0, this.slowTime - dt * 2);
     const d = this.settings.data;
     const atFloor = !d.dynamicResolution || this.gfx.effectiveScale <= 0.6;
     const now = performance.now();
-    if (this.slowTime < 3 || !atFloor || now - this.lastStepDown < 6000) return;
+    if (this.slowTime < 4 || !atFloor || now - this.lastStepDown < 6000) return;
     this.slowTime = 0;
     this.lastStepDown = now;
     const order: Quality[] = ["high", "medium", "low"];

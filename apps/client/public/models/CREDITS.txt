@@ -46,3 +46,8 @@ First-person rifle (public/models/fp/m4.glb)
 - "M4 - FPS Weapon Animations Pack (v.1)" by BarcodeGames,
   https://sketchfab.com/3d-models/m4-fps-weapon-animations-pack-v1-662fc74dda2646cfb48fc610705768ef
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+
+Map (cut out to its main street, ground levelled)
+- Industrial Zone: "Low Poly Industrial Zone" by novikto (@novikto),
+  https://sketchfab.com/3d-models/low-poly-industrial-zone-17816ea520cc40db9b094ec7779d2757
+  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)

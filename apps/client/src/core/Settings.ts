@@ -135,7 +135,7 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 15,
+  version: 16,
   playerName: "Operator",
   /** The player has chosen a name (asked once on the first visit). */
   nameSet: false,
@@ -258,6 +258,12 @@ export class Settings {
     // v14: sound effects were too loud (hit ticks and shots); lowered once for existing players.
     if (stored && v < 14) {
       this.data.sfxVolume = Math.min(this.data.sfxVolume, 0.7);
+      this.save();
+    }
+    // v16: the automatic graphics guard used to step down for good after the first seconds of hitching; the quality is
+    // chosen from the machine again (a preset picked by hand in Settings is kept by switching Auto off there).
+    if (stored && v < 16) {
+      this.data.qualityAuto = true;
       this.save();
     }
     // v15: the name is asked on the first visit; players who already picked one are not asked.

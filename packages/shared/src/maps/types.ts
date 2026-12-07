@@ -172,6 +172,8 @@ export interface MapDef {
   mesh?: { positions: string; indices: string };
   /** Visual model of a mesh map (client public path), rotated +90 degrees about Y like its collision. */
   model?: string;
+  /** Where the model sits (world metres, after its +90 degree turn): maps cut out of a bigger model. */
+  modelOffset?: [number, number, number];
   /** Half-extent of the playable square (used for bounds & shadow camera). */
   halfSize: number;
   boxes: BoxDef[];

@@ -1,14 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { ARENA, BotManager, Btn, DEFAULT_MATCH, emptyInput, GameWorld, initPhysics, PLAYER_COLORS, TICK_RATE, WAREHOUSE, type GameEvent } from "../src";
+import { ARENA, INDUSTRIAL, BotManager, Btn, DEFAULT_MATCH, emptyInput, GameWorld, initPhysics, PLAYER_COLORS, TICK_RATE, WAREHOUSE, type GameEvent } from "../src";
 
 beforeAll(async () => {
   await initPhysics();
 });
 
 describe("mesh maps", () => {
-  for (const map of [ARENA, WAREHOUSE]) {
+  for (const map of [ARENA, WAREHOUSE, INDUSTRIAL]) {
     // Inner faces of the model's outer walls (x, z).
-    const [bx, bz] = map === ARENA ? [40, 32] : [30, 40];
+    const [bx, bz] = map === ARENA ? [40, 32] : map === WAREHOUSE ? [30, 40] : [31, 28];
     it(`${map.id}: running, jumping and sliding at random never gets a player past the outer walls`, { timeout: 120000 }, () => {
       const w = new GameWorld({ ...DEFAULT_MATCH, mode: "ffa", mapId: map.id, timeLimit: 0, killLimit: 999 }, 3);
       const ps = Array.from({ length: 6 }, (_, i) => w.addPlayer({ id: `p${i}`, name: "p", isBot: false, loadout: { weapon: "vanta" }, color: PLAYER_COLORS[0] }));

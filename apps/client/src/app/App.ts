@@ -349,7 +349,7 @@ export class App {
     this.ui.append(overlay);
     await nextFrame();
     await (this.fpReady ??= FpRig.load().then(() => MapModels.load()).catch(() => undefined));
-    await this.gfx.warmup([], 6000);
+    await this.gfx.warmup([], 20000);
     this.fpWarmed = true;
     overlay.remove();
   }

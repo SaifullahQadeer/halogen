@@ -7,6 +7,9 @@ north / south in the files, lie west (blue) / east (red) as the game's team spaw
 Models by Riyan (@Riyan.Afridi), CC BY 4.0:
   arena      https://sketchfab.com/3d-models/fps-tdm-map-b4f318d2de4749a59b63c66c6a274585
   warehouse  https://sketchfab.com/3d-models/fps-tdm-map-version-2-7079ed1eb2164f9c95aceba833d17cf3
+Model by novikto, CC BY 4.0:
+  industrial https://sketchfab.com/3d-models/low-poly-industrial-zone-17816ea520cc40db9b094ec7779d2757
+                (cropped to its main street, ground moved to y = 0, centred on the origin)
 
 Run from the repository root: python apps/client/scripts/build-mesh-maps.py
 """
@@ -19,7 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 MODELS = ROOT / "apps/client/public/models/maps"
 OUT = ROOT / "packages/shared/src/maps/mesh"
-MAPS = {"arena": "map1.gltf", "warehouse": "map2.glb"}
+MAPS = {"arena": "map1.gltf", "warehouse": "map2.glb", "industrial": "map3.glb"}
+# Maps cut out of a bigger model: the centre and half size (after the +90 turn), the ground height.
+CROP = {"industrial": {"centre": (-31.0, 30.0), "half": (33.0, 30.0), "ground": 0.85}}
 CELL = 1.0  # minimap plan resolution (m)
 
 
@@ -64,7 +69,7 @@ def local_matrix(node):
     ]
 
 
-def triangles(gltf, buffers):
+def triangles(gltf, buffers, crop=None):
     verts, index, tris = [], {}, []
 
     def vertex(p):
@@ -85,11 +90,21 @@ def triangles(gltf, buffers):
                     wx = m[0] * x + m[4] * y + m[8] * z + m[12]
                     wy = m[1] * x + m[5] * y + m[9] * z + m[13]
                     wz = m[2] * x + m[6] * y + m[10] * z + m[14]
-                    world.append((wz, wy, -wx))  # +90 deg about Y
+                    p = (wz, wy, -wx)  # +90 deg about Y
+                    if crop:
+                        p = (p[0] - crop["centre"][0], p[1] - crop["ground"], p[2] - crop["centre"][1])
+                    world.append(p)
                 idx = [v[0] for v in read_accessor(gltf, buffers, prim["indices"])] if "indices" in prim else range(len(pos))
                 idx = list(idx)
                 for t in range(0, len(idx) - 2, 3):
-                    a, b, c = (vertex(world[idx[t + k]]) for k in range(3))
+                    corners = [world[idx[t + k]] for k in range(3)]
+                    if crop:
+                        # Keep every triangle that touches the cut-out (a big ground triangle may only pass through it).
+                        if min(q[0] for q in corners) > crop["half"][0] + 1.5 or max(q[0] for q in corners) < -crop["half"][0] - 1.5:
+                            continue
+                        if min(q[2] for q in corners) > crop["half"][1] + 1.5 or max(q[2] for q in corners) < -crop["half"][1] - 1.5:
+                            continue
+                    a, b, c = (vertex(q) for q in corners)
                     if a != b and b != c and a != c:
                         tris.append((a, b, c))
         for child in node.get("children", []):
@@ -146,7 +161,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for map_id, name in MAPS.items():
         gltf, buffers = load(MODELS / name)
-        verts, tris = triangles(gltf, buffers)
+        verts, tris = triangles(gltf, buffers, CROP.get(map_id))
         flat_v = [c for v in verts for c in v]
         flat_t = [i for t in tris for i in t]
         boxes = plan_boxes(verts, tris)

@@ -28,6 +28,7 @@ const NOT_YET = "Not in HALOGEN yet";
 const CREDITS: [string, string][] = [
   ["Vanta — “M4 Carbine” by SINNIK", "Sketchfab · CC BY 4.0"],
   ["Breaker (shotgun) and Lance (sniper) — DEADSHOT.io models", "Used with the author’s permission"],
+  ["Industrial Zone map — “Low Poly Industrial Zone” by novikto", "Sketchfab · CC BY 4.0"],
   ["Shipping containers — “Freight shipping container - Rusted” by Sousinho", "Sketchfab · CC BY 4.0"],
   ["Crates — “Wooden Boxes” by MaX3Dd", "Sketchfab · CC BY 4.0"],
   ["Hornet — “MP5 Submachine Gun” by Rotuma", "Sketchfab · CC BY 4.0"],

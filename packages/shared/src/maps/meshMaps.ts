@@ -1,4 +1,5 @@
 import { ARENA_MESH } from "./mesh/arena";
+import { INDUSTRIAL_MESH } from "./mesh/industrial";
 import { WAREHOUSE_MESH } from "./mesh/warehouse";
 import type { BoxDef, MapDef, SpawnDef } from "./types";
 
@@ -77,6 +78,34 @@ export const WAREHOUSE: MapDef = {
     [[-29, -18], [-23, -11], [-29, -4], [-29, 4], [-29, 11], [-29, 18]],
     [[29, -18], [29, -11], [29, -4], [29, 4], [23, 11], [29, 18]],
     [[-10, -36], [10, 36], [-10, 36], [10, -36]],
+  ),
+  ...common,
+};
+
+/**
+ * INDUSTRIAL ZONE: the main street of "Low Poly Industrial Zone" by novikto (Sketchfab, CC BY 4.0): hangars on one
+ * side, small buildings on the other, a long open street between them. Cut out of the bigger model (see
+ * scripts/build-mesh-maps.py); only invisible walls close the street, so the rest of the compound is scenery.
+ */
+const INDUSTRIAL_X = 31;
+const INDUSTRIAL_Z = 28;
+export const INDUSTRIAL: MapDef = {
+  id: "industrial",
+  name: "INDUSTRIAL ZONE",
+  tagline: "Hangars, workshops and a long street",
+  halfSize: 33,
+  theme: "wild",
+  boxes: [
+    ...planBoxes(INDUSTRIAL_MESH.plan.filter(([x, z]) => Math.abs(x) < INDUSTRIAL_X + 1 && Math.abs(z) < INDUSTRIAL_Z + 2)),
+    ...boundary(INDUSTRIAL_X, INDUSTRIAL_Z).filter((b) => b.hidden),
+  ],
+  mesh: { positions: INDUSTRIAL_MESH.positions, indices: INDUSTRIAL_MESH.indices },
+  model: "models/maps/map3.glb",
+  modelOffset: [31, -0.85, -30],
+  spawns: spawns(
+    [[-27, -14], [-27, -11], [-27, -8], [-27, -5], [-27, -2], [-27, 1]],
+    [[27, -14], [27, -11], [27, -8], [27, -5], [27, -2], [27, 1]],
+    [[-6, -8], [6, 2], [-6, 2], [6, -8]],
   ),
   ...common,
 };
