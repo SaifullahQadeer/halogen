@@ -27,10 +27,9 @@ const NOT_YET = "Not in HALOGEN yet";
 /** Third-party models that require attribution (CC-BY 4.0), plus the CC0 sources. Full list: /models/CREDITS.txt. */
 const CREDITS: [string, string][] = [
   ["Vanta — “M4 Carbine” by SINNIK", "Sketchfab · CC BY 4.0"],
-  ["Breaker — “Stoeger Condor Outback O/U Shotgun” by 8sianDude", "Sketchfab · CC BY 4.0"],
+  ["Breaker (shotgun) and Lance (sniper) — DEADSHOT.io models", "Used with the author’s permission"],
   ["Shipping containers — “Freight shipping container - Rusted” by Sousinho", "Sketchfab · CC BY 4.0"],
   ["Crates — “Wooden Boxes” by MaX3Dd", "Sketchfab · CC BY 4.0"],
-  ["Lance — “FN SPR A3G” by 8sianDude", "Sketchfab · CC BY 4.0"],
   ["Hornet — “MP5 Submachine Gun” by Rotuma", "Sketchfab · CC BY 4.0"],
   ["MP40 — “MP40 - Final” by Matt Rafferty", "Sketchfab · CC BY 4.0"],
   ["Rocks, drums, trees, backdrop, textures", "Poly Haven · CC0"],

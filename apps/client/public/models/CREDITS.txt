@@ -13,12 +13,8 @@ Operator character (converted: held weapon removed, buried geometry dropped, tex
 Weapons (converted: simplified, re-oriented, textures resized)
 - Vanta: "M4 Carbine" by SINNIK (@sinnik), https://sketchfab.com/3d-models/m4-carbine-b516a8416b1044a7839b4a89dc24ca38
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
-- Breaker: "Stoeger Condor Outback O/U Shotgun" by 8sianDude (@haoliu95),
-  https://sketchfab.com/3d-models/stoeger-condor-outback-ou-shotgun-6f083a5d1c7d4fdebefb5daa8ac5af15
-  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
-- Lance: "FN SPR A3G" by 8sianDude (@haoliu95),
-  https://sketchfab.com/3d-models/fn-spr-a3g-9931c4b26dab4a878cdff7989731d25b
-  Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Breaker (shotgun) and Lance (sniper): the shotgun and AWP models and their textures from DEADSHOT.io, used with the author's permission
+  (converted: re-oriented, simplified, textures baked for the third-person model).
 - Hornet: "MP5 Submachine Gun" by Rotuma (@Rotuma),
   https://sketchfab.com/3d-models/mp5-submachine-gun-a73b61932a0e4eecb5db5c63c158aa24
   Licence: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
