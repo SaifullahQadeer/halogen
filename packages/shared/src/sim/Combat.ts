@@ -162,15 +162,15 @@ export const traceShot = (
 export const AIR_SPREAD_DELAY = TICK_DT * 4.5;
 
 /** Total cone half-angle for the player's current weapon state. */
-export const currentSpread = (p: SimPlayer, w: WeaponDef): number => {
+export const currentSpread = (p: SimPlayer, w: WeaponDef, airScale = 1): number => {
   // The first round after a pause uses a tighter base cone (tap-firing is accurate).
   let s = (w.spread.hip + (w.spread.ads - w.spread.hip) * p.ads) * (p.sprayIndex === 0 ? w.spread.firstShot : 1);
   const speed = Math.hypot(p.vel.x, p.vel.z);
   const moveFrac = clamp(speed / MOVE.walkSpeed, 0, 1.4);
   s += w.spread.move * moveFrac * (1 - 0.6 * p.ads);
-  if (!p.grounded && p.airTime > AIR_SPREAD_DELAY) s += w.spread.air;
+  if (!p.grounded && p.airTime > AIR_SPREAD_DELAY) s += w.spread.air * airScale;
   // DEADSHOT: sliding is a major spread increase.
-  else if (p.sliding) s += w.spread.air * 0.6;
+  else if (p.sliding) s += w.spread.air * 0.6 * airScale;
   if (p.grounded && p.crouch > 0.5 && !p.sliding) s *= 0.8;
   s += p.bloom * (1 - 0.5 * p.ads);
   return Math.min(s, w.spread.max + w.spread.air);

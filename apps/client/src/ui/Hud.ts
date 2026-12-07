@@ -236,12 +236,13 @@ export class Hud {
     setText(this.fps, parts.join(" · "));
 
     // Health.
+    const maxHp = f.snap.maxHealth ?? 100;
     const hp = Math.ceil(me.health);
     setText(this.hpNum, String(Math.max(0, hp)));
-    const frac = Math.max(0, me.health / 100);
+    const frac = Math.min(1, Math.max(0, me.health / maxHp));
     this.hpFill.style.transform = `scaleX(${frac})`;
     this.hpLag.style.transform = `scaleX(${frac})`;
-    toggleClass(this.health, "low", hp <= 35);
+    toggleClass(this.health, "low", hp <= maxHp * 0.35);
     toggleClass(this.protect, "hidden", me.protectedFor <= 0);
     if (hp < this.lastHp - 0.5) this.hurtPulse = Math.min(1, this.hurtPulse + (this.lastHp - hp) / 45);
     this.lastHp = hp;
@@ -307,7 +308,7 @@ export class Hud {
     if (f.target) {
       setText(this.targetName, f.target.name);
       this.targetName.style.color = hex(f.target.color);
-      this.targetBar.style.transform = `scaleX(${Math.max(0, f.target.health / 100)})`;
+      this.targetBar.style.transform = `scaleX(${Math.min(1, Math.max(0, f.target.health / (f.snap.maxHealth ?? 100)))})`;
     }
 
     // Damage direction: each arc keeps pointing at where the shot came from as you turn.

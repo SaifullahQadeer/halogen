@@ -1,4 +1,4 @@
-import { isTeamMode, LOADOUT_WEAPONS, MAPS, MODES, teamIndex, WEAPONS, type MatchMode, type WeaponId } from "@halogen/shared";
+import { DEFAULT_RULE_INDEX, isNormalRules, isTeamMode, LOADOUT_WEAPONS, MAPS, MODES, RULE_DEFS, teamIndex, WEAPONS, type MatchMode, type WeaponId } from "@halogen/shared";
 import { gunThumb } from "../render/GunThumbs";
 import { copyText } from "./share";
 import { h } from "./dom";
@@ -12,6 +12,8 @@ export interface PrivateLobbyView {
   mode: MatchMode;
   /** The host turned the bots off: only the people in the group play. */
   noBots: boolean;
+  /** Match rules: the chosen option of every rule (see shared rules.ts). */
+  rules: number[];
   mapId: string;
   /** The gun you start the match with (change it in the match with 1-5 or the mouse wheel). */
   gun: WeaponId;
@@ -38,6 +40,8 @@ export interface PrivateLobbyActions {
   pickMode(mode: MatchMode): void;
   pickTime(seconds: number): void;
   pickBots(off: boolean): void;
+  pickRule(rule: number, option: number): void;
+  resetRules(): void;
   pickGun(id: WeaponId): void;
   invite(id: string): void;
   /** Leave this group and join another by its code. */
@@ -151,6 +155,14 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
     { off: false, label: "Auto" },
     { off: true, label: "None" },
   ].map((b) => h("button", { class: `pl-opt${b.off === v.noBots ? " on" : ""}`, attrs: { type: "button", disabled: !host, title: b.off ? "Only the players in the group, no bots" : "Bots fill the match up to the mode's size" }, onclick: () => act.pickBots(b.off) }, b.label));
+  const rules = RULE_DEFS.map((d, i) =>
+    h(
+      "div",
+      { class: "pl-rule" },
+      h("span", null, d.label),
+      h("div", { class: "pl-rule-opts" }, ...d.options.map((opt, k) => h("button", { class: `pl-opt sm${(v.rules[i] ?? d.normal) === k ? " on" : ""}`, attrs: { type: "button", disabled: !host }, onclick: () => act.pickRule(i, k) }, opt.label))),
+    ),
+  );
   const times = TIMES.map((t) => h("button", { class: `pl-opt${t.value === v.timeLimit ? " on" : ""}`, attrs: { type: "button", disabled: !host }, onclick: () => act.pickTime(t.value) }, t.label));
 
   const codeInput = h("input", { class: "pl-code", attrs: { type: "text", placeholder: "Group code", spellcheck: "false", "aria-label": "Group code" } });
@@ -178,7 +190,7 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
           null,
           h("small", null, "Private lobby"),
           h("h1", null, map.name),
-          h("div", { class: "pl-chips" }, h("span", null, MODES[v.mode].name), h("span", null, timeText(v.timeLimit)), v.noBots ? h("span", null, "No bots") : null, h("span", null, `${v.members.length} ${v.members.length === 1 ? "player" : "players"}`)),
+          h("div", { class: "pl-chips" }, h("span", null, MODES[v.mode].name), h("span", null, timeText(v.timeLimit)), v.noBots ? h("span", null, "No bots") : null, isNormalRules(v.rules) ? null : h("span", null, "Custom rules"), h("span", null, `${v.members.length} ${v.members.length === 1 ? "player" : "players"}`)),
         ),
       ),
       h("div", { class: `pl-teams${tdm ? "" : " ffa"}` }, ...teams),
@@ -212,6 +224,13 @@ export const privateLobby = (v: PrivateLobbyView, act: PrivateLobbyActions): HTM
         h("div", { class: "pl-opts" }, ...times),
         h("h3", null, "Bots"),
         h("div", { class: "pl-opts" }, ...bots),
+      ),
+      h(
+        "div",
+        { class: "pl-card" },
+        h("h2", null, "Match rules"),
+        ...rules,
+        h("button", { class: "pl-btn pl-reset", attrs: { type: "button", disabled: isNormalRules(v.rules) }, onclick: () => act.resetRules() }, "Reset rules"),
       ),
       h(
         "div",

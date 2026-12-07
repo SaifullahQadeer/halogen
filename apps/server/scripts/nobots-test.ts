@@ -20,6 +20,8 @@ const waitFor = async (cond: () => boolean, ms = 3000) => {
   return cond();
 };
 interface S {
+  rules: string;
+  maxHealth: number;
   phase: string;
   botsOff: boolean;
   players: { forEach(cb: (p: { isBot: boolean; color: number; weapon: number }, id: string) => void): void; get(id: string): { weapon: number } | undefined };
@@ -54,6 +56,21 @@ const play = async (off: boolean) => {
   friend.send(Msg.LobbySettings, { botFill: off ? -1 : 0 });
   await sleep(200);
   check(st(host).botsOff === off, "a non-host cannot change the bots");
+  if (off) {
+    // Match rules: host only; reach everyone; One Shot + Double health.
+    const normal = st(host).rules;
+    friend.send(Msg.LobbySettings, { rules: "3" + normal.slice(1) });
+    await sleep(200);
+    check(st(host).rules === normal, "a non-host cannot change the rules");
+    host.send(Msg.LobbySettings, { rules: "3" + normal.slice(1, 4) + "2" + normal.slice(5) });
+    await waitFor(() => st(host).rules[0] === "3");
+    check(st(friend).rules[0] === "3" && st(friend).rules[4] === "2" && st(friend).maxHealth === 200, `rules reach the friend (${st(friend).rules}, max health ${st(friend).maxHealth})`);
+    host.send(Msg.LobbySettings, { rules: "garbage" });
+    await sleep(200);
+    check(/^\d+$/.test(st(host).rules) && st(host).rules.length === normal.length, "a malformed rules string falls back to normal values");
+    host.send(Msg.LobbySettings, { rules: normal });
+    await waitFor(() => st(host).rules === normal);
+  }
   friend.send(Msg.Ready, { ready: true });
   await sleep(150);
   host.send(Msg.Start);

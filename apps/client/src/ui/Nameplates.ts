@@ -166,11 +166,12 @@ export class Nameplates {
             pl.name.textContent = p.name;
             pl.shownName = p.name;
           }
-          const hp = Math.max(0, Math.min(PLAYER.maxHealth, Math.round(p.health)));
+          const maxHp = snap.maxHealth ?? PLAYER.maxHealth;
+          const hp = Math.max(0, Math.min(maxHp, Math.round(p.health)));
           if (hp !== pl.shownHealth) {
-            pl.bar.style.transform = `scaleX(${(hp / PLAYER.maxHealth).toFixed(3)})`;
+            pl.bar.style.transform = `scaleX(${(hp / maxHp).toFixed(3)})`;
             pl.shownHealth = hp;
-            const low = hp < 35;
+            const low = hp < maxHp * 0.35;
             if (low !== pl.low) {
               pl.el.classList.toggle("low", low);
               pl.low = low;

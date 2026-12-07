@@ -1329,3 +1329,10 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 /* Short windows: the left column scrolls instead of its rows overlapping. */
 .pl-main-col { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
 .pl-main-col > * { flex-shrink: 0; }
+
+/* Match rules: one row per rule, the options as small buttons. */
+.pl-rule { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; padding: 3px 0; }
+.pl-rule > span { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.pl-rule-opts { display: flex; flex-wrap: wrap; gap: 5px; }
+.pl-opt.sm { height: 26px; padding: 0 9px; font-size: 12px; letter-spacing: 0.04em; flex: 1 1 auto; }
+.pl-reset { margin-top: 8px; width: 100%; }

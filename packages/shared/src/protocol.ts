@@ -165,6 +165,9 @@ export interface WorldSnapshot {
   players: PlayerSnapshot[];
   /** Tags, control points and flags of the current mode. */
   objectives: ObjectiveSnapshot[];
+  /** Private-match rules (one digit per rule, see rules.ts) and the health maximum they give. */
+  rules?: string;
+  maxHealth?: number;
   /** Online intermission countdown (seconds) while phase is "ended". */
   nextMatchIn?: number;
   /** Online lobby rooms: session id of the host (creator; passes to the next human if they leave). */
@@ -183,6 +186,8 @@ export interface LobbySettings {
   botDifficulty: BotDifficulty;
   killLimit: number;
   timeLimit: number;
+  /** Private-match rules: one digit per rule (see rules.ts). */
+  rules?: string;
 }
 
 export interface ImpactInfo {

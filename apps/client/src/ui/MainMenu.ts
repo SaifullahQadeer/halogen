@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { botsToFill, MAPS, Msg, ROOM_LIMITS, teamIndex, type GroupInvite, type JoinOptions, type LobbySettings, type MatchMode, type MatchSettings, isMode, MODE_LIST } from "@halogen/shared";
+import { botsToFill, DEFAULT_RULE_INDEX, decodeRules, encodeRules, MAPS, Msg, ROOM_LIMITS, teamIndex, type GroupInvite, type JoinOptions, type LobbySettings, type MatchMode, type MatchSettings, isMode, MODE_LIST } from "@halogen/shared";
 import type { Input } from "../core/Input";
 import { defaultServerUrl, lastServerInfo, normalizeServerUrl, type OnlineService } from "../net/OnlineService";
 import type { Settings } from "../core/Settings";
@@ -31,6 +31,7 @@ interface GroupState {
   killLimit?: number;
   timeLimit?: number;
   botsOff?: boolean;
+  rules?: string;
   players?: { forEach(cb: (p: { name: string; color: number; isBot: boolean; ready?: boolean }, id: string) => void): void };
 }
 interface GroupMember {
@@ -304,7 +305,7 @@ export class MainMenu {
   private renderGroupIfChanged() {
     const g = this.groupState();
     const st = g.st;
-    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color, m.ready]), st.mapId, st.killLimit, st.timeLimit, !!st.botsOff]);
+    const key = JSON.stringify([g.hostId, g.mode, g.members.map((m) => [m.id, m.name, m.color, m.ready]), st.mapId, st.killLimit, st.timeLimit, !!st.botsOff, st.rules ?? ""]);
     if (key === this.groupKey) return;
     const hostChanged = this.groupKey ? JSON.parse(this.groupKey)[0] !== g.hostId : true;
     this.groupKey = key;
@@ -362,6 +363,7 @@ export class MainMenu {
         members: g.members,
         mode: g.mode,
         noBots: !!g.st.botsOff,
+        rules: decodeRules(g.st.rules),
         gun: this.settings.data.loadout.weapon,
         gunFinish: this.settings.data.gunFinish,
         mapId: g.st.mapId ?? m.mapId,
@@ -390,6 +392,12 @@ export class MainMenu {
         pickMode: (mode) => setMatch((x) => (x.mode = mode)),
         pickTime: (seconds) => setMatch((x) => (x.timeLimit = seconds)),
         pickGun: (id) => this.settings.update((x) => (x.loadout = { weapon: id })),
+        pickRule: (rule, option) => {
+          const next = decodeRules(g.st.rules);
+          next[rule] = option;
+          room.send(Msg.LobbySettings, { rules: encodeRules(next) });
+        },
+        resetRules: () => room.send(Msg.LobbySettings, { rules: encodeRules(DEFAULT_RULE_INDEX) }),
         pickBots: (off) => room.send(Msg.LobbySettings, { botFill: off ? 0 : -1 }),
         invite: (id) => {
           if (!o.sendInvite(id, room.roomId)) return;

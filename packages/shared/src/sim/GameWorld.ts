@@ -14,6 +14,7 @@ import {
   type PlayerSnapshot,
   type WorldSnapshot,
 } from "../protocol";
+import { DEFAULT_RULE_INDEX, encodeRules, NORMAL_RULES, resolveRules, type Rules } from "../rules";
 import { falloffScale, isValidLoadout, LOADOUT_WEAPONS, WEAPONS, type Loadout, type FireMode, type WeaponId } from "../weapons";
 import { currentSpread, LagHistory, pelletDirection, traceShot, type HitboxPose } from "./Combat";
 import { simulateMovement, syncCollider } from "./Movement";
@@ -177,7 +178,7 @@ export class GameWorld {
     p.pending = true;
     p.alive = false;
     p.respawnTimer = 0;
-    p.health = PLAYER.maxHealth;
+    p.health = this.rules.maxHealth;
     p.protectedFor = 0;
     p.pos.x = 0;
     p.pos.y = PARK_Y;
@@ -298,11 +299,22 @@ export class GameWorld {
     this.events.push(e);
   }
 
+  /** The private-match rules in force (damage, speed, health...): option indices, see rules.ts. */
+  ruleIndex: number[] = [...DEFAULT_RULE_INDEX];
+  rules: Rules = NORMAL_RULES;
+
+  setRules(index: readonly number[]) {
+    this.ruleIndex = [...index];
+    this.rules = resolveRules(index);
+    // Everybody starts the next life with the new health; people already alive keep theirs (up to the new maximum).
+    for (const p of this.players.values()) p.health = Math.min(p.health, this.rules.maxHealth);
+  }
+
   private movePlayer(p: SimPlayer, cmd: InputCommand, pressed: number, dt: number) {
     simulateMovement(p, cmd, pressed, dt, this.physics, (e, v) => {
       if (e === "land") this.emit({ type: "land", player: p.id, speed: v ?? 0 });
       else this.emit({ type: e, player: p.id });
-    });
+    }, this.rules);
   }
 
   /**
@@ -458,7 +470,7 @@ export class GameWorld {
         if (p.reloadTimer <= 1e-6) {
           rt.ammo = Math.min(w.magSize, rt.ammo + 1);
           this.emit({ type: "shell", player: p.id, weapon: w.id, ammo: rt.ammo });
-          if (rt.ammo < w.magSize) p.reloadTimer += shell.perShell;
+          if (rt.ammo < w.magSize) p.reloadTimer += shell.perShell * this.rules.reloadSpeed;
           else {
             p.reloadTimer = -1;
             p.cooldown = Math.max(p.cooldown, shell.end);
@@ -474,10 +486,10 @@ export class GameWorld {
       if (p.reloadTimer >= 0 || rt.ammo >= w.magSize || p.drawTimer > 0) return;
       p.burstLeft = 0;
       if (shell) {
-        p.reloadTimer = shell.start + shell.perShell;
+        p.reloadTimer = (shell.start + shell.perShell) * this.rules.reloadSpeed;
         this.emit({ type: "reload", player: p.id, weapon: w.id, shells: w.magSize - rt.ammo });
       } else {
-        p.reloadTimer = w.reloadTime;
+        p.reloadTimer = w.reloadTime * this.rules.reloadSpeed;
         this.emit({ type: "reload", player: p.id, weapon: w.id });
       }
     };
@@ -539,14 +551,16 @@ export class GameWorld {
       p.burstLeft--;
       interval = p.burstLeft > 0 ? w.burst.interval : w.burst.delay;
     }
+    // Fire-rate rule: shorter gaps, still whole ticks.
+    if (this.rules.fireRate !== 1) interval = Math.max(TICK_DT, Math.round((interval * TICK_RATE) / this.rules.fireRate) / TICK_RATE);
     // Intervals are whole ticks: no sub-tick carry (it made the first gap of a spray a tick short).
     p.cooldown = Math.max(p.cooldown, 0) + interval;
-    rt.ammo--;
+    if (!this.rules.infiniteAmmo) rt.ammo--;
     p.protectedFor = 0;
     p.shotsFired++;
 
     const origin = p.eye(this.eyeTmp);
-    const spread = currentSpread(p, w);
+    const spread = currentSpread(p, w, this.rules.jumpAccuracy);
     const aimYaw = p.yaw + p.recoilYaw;
     const aimPitch = p.pitch + p.recoilPitch;
     const rewind = this.rewindTickFor(cmd);
@@ -632,7 +646,8 @@ export class GameWorld {
   applyDamage(attacker: SimPlayer, victim: SimPlayer, raw: number, headshot: boolean) {
     if (!victim.alive || victim.protectedFor > 0 || this.phase !== "live") return;
     if (this.sameTeam(attacker, victim)) return; // no friendly fire
-    const amount = Math.max(1, Math.round(raw));
+    if (this.rules.headshotsOnly && !headshot) return;
+    const amount = Math.max(1, Math.round(raw * this.rules.damage));
     victim.health -= amount;
     victim.lastDamageAt = this.time;
     if (attacker !== victim) {
@@ -659,7 +674,7 @@ export class GameWorld {
     // Lobby falls (the only way to die while waiting) don't count.
     if (this.phase === "live") victim.deaths++;
     victim.streak = 0;
-    victim.respawnTimer = PLAYER.respawnTime;
+    victim.respawnTimer = PLAYER.respawnTime * this.rules.respawn;
     victim.vel.x = victim.vel.y = victim.vel.z = 0;
     victim.sliding = false;
     victim.sprinting = false;
@@ -668,6 +683,7 @@ export class GameWorld {
     victim.fireBuffer = 0;
 
     if (killer && killer !== victim) {
+      if (this.rules.healOnKill > 0 && killer.alive) killer.health = Math.min(this.rules.maxHealth, killer.health + this.rules.maxHealth * this.rules.healOnKill);
       killer.kills++;
       killer.streak++;
       const team = this.teamOf(killer);
@@ -735,7 +751,7 @@ export class GameWorld {
     p.grounded = true;
     p.airTime = 0;
     p.alive = true;
-    p.health = PLAYER.maxHealth;
+    p.health = this.rules.maxHealth;
     p.protectedFor = PLAYER.spawnProtection;
     p.drawTimer = p.weapon.drawTime * 0.6;
     p.reloadTimer = -1;
@@ -794,8 +810,8 @@ export class GameWorld {
 
   private updateVitals(p: SimPlayer, dt: number) {
     p.protectedFor = Math.max(0, p.protectedFor - dt);
-    if (p.health < PLAYER.maxHealth && this.time - p.lastDamageAt > PLAYER.regenDelay) {
-      p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenPerSecond * dt);
+    if (this.rules.regen > 0 && p.health < this.rules.maxHealth && this.time - p.lastDamageAt > PLAYER.regenDelay) {
+      p.health = Math.min(this.rules.maxHealth, p.health + PLAYER.regenPerSecond * this.rules.regen * dt);
     }
   }
 
@@ -848,7 +864,7 @@ export class GameWorld {
       reload: reloadProgress(p),
       draw: w.drawTime > 0 ? 1 - p.drawTimer / w.drawTime : 1,
       ads: p.ads,
-      spread: currentSpread(p, w),
+      spread: currentSpread(p, w, this.rules.jumpAccuracy),
       recoilPitch: p.recoilPitch,
       recoilYaw: p.recoilYaw,
       kills: p.kills,
@@ -876,6 +892,8 @@ export class GameWorld {
       teamScores: [this.teamKills[0], this.teamKills[1]],
       players: [...this.players.values()].map((p) => this.snapshotPlayer(p)),
       objectives: this.objectives.snapshot(),
+      rules: encodeRules(this.ruleIndex),
+      maxHealth: this.rules.maxHealth,
     };
   }
 

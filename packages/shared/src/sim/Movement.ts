@@ -1,4 +1,5 @@
 import { Btn, type InputCommand } from "../protocol";
+import { NORMAL_RULES, type Rules } from "../rules";
 import { COLLIDE_PLAYER, MOVE, PLAYER } from "../constants";
 import { clamp, DEG } from "../math";
 import type { PhysicsWorld } from "./PhysicsWorld";
@@ -38,7 +39,9 @@ export function simulateMovement(
   dt: number,
   phys: PhysicsWorld,
   emit: (e: MoveEvent, value?: number) => void,
+  rules: Rules = NORMAL_RULES,
 ): void {
+  const slideCooldown = MOVE.slideCooldown * Math.max(0, rules.slideDelay);
   p.yaw = cmd.yaw;
   p.pitch = clamp(cmd.pitch, -PITCH_LIMIT, PITCH_LIMIT);
 
@@ -72,8 +75,8 @@ export function simulateMovement(
   // The cooldown only runs on the ground, so after a jump out of a slide it starts on landing.
   if (p.grounded) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
   let speed = horizontalSpeed(p);
-  const dash = (pressed & Btn.Slide) !== 0 && wishLen > 1e-4 && p.ads < 0.5;
-  const crouchSlide = (pressed & Btn.Crouch) !== 0 && (held & Btn.Sprint) !== 0 && speed > MOVE.walkSpeed * 0.85;
+  const dash = rules.slideDelay >= 0 && (pressed & Btn.Slide) !== 0 && wishLen > 1e-4 && p.ads < 0.5;
+  const crouchSlide = rules.slideDelay >= 0 && (pressed & Btn.Crouch) !== 0 && (held & Btn.Sprint) !== 0 && speed > MOVE.walkSpeed * 0.85;
   if (!p.sliding && p.grounded && p.slideCooldown <= 0 && (dash || crouchSlide)) {
     p.sliding = true;
     p.slideTime = MOVE.slideDuration;
@@ -94,7 +97,7 @@ export function simulateMovement(
     speed = horizontalSpeed(p);
     if (p.slideTime <= 0 || speed < MOVE.crouchSpeed) {
       p.sliding = false;
-      p.slideCooldown = MOVE.slideCooldown;
+      p.slideCooldown = slideCooldown;
     }
   }
 
@@ -110,7 +113,7 @@ export function simulateMovement(
   let maxSpeed: number = p.sprinting ? MOVE.sprintSpeed : MOVE.walkSpeed;
   maxSpeed += (MOVE.adsSpeed - maxSpeed) * p.ads;
   maxSpeed += (MOVE.crouchSpeed - maxSpeed) * p.crouch;
-  maxSpeed *= p.weapon.moveSpeedScale;
+  maxSpeed *= p.weapon.moveSpeedScale * rules.moveSpeed;
   const wishSpeed = wishLen > 1e-4 ? maxSpeed * Math.min(1, mlen) : 0;
 
   if (p.sliding) {
@@ -158,18 +161,18 @@ export function simulateMovement(
   const canJump = p.grounded || p.airTime < MOVE.coyoteTime;
   let jumped = false;
   if (p.jumpBuffer > 0 && canJump && p.vel.y <= 0.5) {
-    p.vel.y = MOVE.jumpVelocity;
+    p.vel.y = MOVE.jumpVelocity * rules.jumpHeight;
     p.jumpBuffer = 0;
     p.airTime = MOVE.coyoteTime + 1;
     p.grounded = false;
     jumped = true;
     if (p.sliding) {
       p.sliding = false;
-      p.slideCooldown = MOVE.slideCooldown;
+      p.slideCooldown = slideCooldown;
     }
     emit("jump");
   }
-  p.vel.y = Math.max(-MOVE.maxFallSpeed, p.vel.y - MOVE.gravity * dt);
+  p.vel.y = Math.max(-MOVE.maxFallSpeed, p.vel.y - MOVE.gravity * rules.gravity * dt);
 
   // Collide & slide against the map with Rapier's character controller.
   syncCollider(p);

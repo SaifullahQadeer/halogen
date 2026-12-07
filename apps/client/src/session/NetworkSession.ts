@@ -17,6 +17,7 @@ import {
   type EventBatch,
   type GameEvent,
   type InputCommand,
+  decodeRules,
   type LobbySettings,
   type Loadout,
   type MatchMode,
@@ -74,6 +75,8 @@ interface Meta {
   teamScores: [number, number];
   hostId: string;
   objectives: ObjectiveSnapshot[];
+  rules: string;
+  maxHealth: number;
   /** Lobby rooms only (undefined in quick-play rooms). */
   lobby: LobbySettings | undefined;
 }
@@ -130,6 +133,8 @@ interface ArenaStateView {
   timeLimit?: number;
   lobby?: boolean;
   hostId?: string;
+  rules?: string;
+  maxHealth?: number;
   botFill?: number;
   botDifficulty?: string;
   players: { forEach(cb: (p: NetPlayerState, id: string) => void): void };
@@ -306,6 +311,8 @@ export class NetworkSession implements Session {
       teamScores: [s.scoreA ?? 0, s.scoreB ?? 0],
       hostId: s.hostId ?? "",
       objectives,
+      rules: s.rules ?? "",
+      maxHealth: s.maxHealth || 100,
       lobby,
     };
   }
@@ -346,6 +353,11 @@ export class NetworkSession implements Session {
       if (this.frames.length > MAX_FRAMES) this.frames.shift();
     }
     this.meta = this.readMeta(s);
+    if (this.meta.rules !== this.rulesApplied) {
+      this.rulesApplied = this.meta.rules;
+      // The prediction world plays by the same rules as the server (speed, gravity, jump, slide...).
+      this.pred.setRules(decodeRules(this.meta.rules));
+    }
     this.syncClock(s.tick);
   }
 
@@ -663,6 +675,8 @@ export class NetworkSession implements Session {
       nextMatchIn: this.meta.nextMatchIn,
       hostId: this.meta.hostId || undefined,
       objectives: this.meta.objectives,
+      rules: this.meta.rules,
+      maxHealth: this.meta.maxHealth,
       lobby: this.meta.lobby,
     };
   }
@@ -739,6 +753,7 @@ export class NetworkSession implements Session {
     return this.room.roomId;
   }
 
+  private rulesApplied = "";
   private detached = false;
 
   /** Hand the joined room back (to the group lobby) without leaving it. */

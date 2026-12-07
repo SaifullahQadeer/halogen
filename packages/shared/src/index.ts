@@ -3,6 +3,7 @@ export * from "./math";
 export * from "./modes";
 export * from "./protocol";
 export * from "./weapons";
+export * from "./rules";
 export * from "./maps";
 export * from "./net";
 export { box, block, ramp, mirrorX, rotate180 } from "./maps/builders";

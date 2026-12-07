@@ -86,6 +86,9 @@ export const ArenaState = schema(
     lobby: t.boolean(),
     /** Session id of the lobby host. */
     hostId: t.string(),
+    /** Private-match rules: one digit per rule (see shared rules.ts) and the health maximum they give. */
+    rules: t.string(),
+    maxHealth: t.uint16(),
     /** Lobby rooms: bots added at start. */
     botFill: t.uint8(),
     /** Lobby rooms: the host turned the bots off (humans only). */

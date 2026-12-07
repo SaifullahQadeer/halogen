@@ -5,6 +5,8 @@ import {
   DEFAULT_LOADOUT,
   DEFAULT_MATCH,
   GameWorld,
+  decodeRules,
+  encodeRules,
   isValidLoadout,
   LOADOUT_WEAPONS,
   MAPS,
@@ -369,6 +371,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const killLimit = clampInt(m.killLimit, 5, 100, s.killLimit);
     const timeLimit = clampInt(m.timeLimit, 0, 30 * 60, s.timeLimit);
     this.world.setLimits(killLimit, timeLimit);
+    // Match rules (damage, speed, health...): host only, validated digit by digit.
+    if (typeof m.rules === "string") this.world.setRules(decodeRules(m.rules));
     // Bots: a number pins the count (0 = humans only), a negative number goes back to filling the mode.
     if (typeof m.botFill === "number") this.botOverride = m.botFill < 0 ? null : clampInt(m.botFill, 0, MAX_PLAYERS - 1, 0);
     // ffa → tdm deals humans onto alternating teams; tdm → ffa hands out identity colours.
@@ -530,6 +534,8 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     s.nextMatchIn = Math.max(0, Math.round(this.intermission * 10) / 10);
     s.killLimit = w.settings.killLimit;
     s.scoreLimit = MODES[w.settings.mode].limit(w.settings.killLimit);
+    s.rules = encodeRules(w.ruleIndex);
+    s.maxHealth = w.rules.maxHealth;
     s.winnerId = w.winnerId ?? "";
     s.scoreA = w.teamKills[0];
     s.scoreB = w.teamKills[1];
