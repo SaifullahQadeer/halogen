@@ -62,7 +62,7 @@ describe("aiming at the chest: first-shot hits", () => {
         rows.push(`${weapon.padEnd(8)} ${ads ? "ADS" : "hip"}  ${r.join("  ")}`);
       }
     }
-    console.log("\n" + rows.join("\n"));
+    expect(rows.length).toBe(LOADOUT_WEAPONS.length * 2);
     // Aimed down the sights, the first round of every gun lands where the crosshair is (shotgun: within its spread, up close).
     expect(rate("vanta", 30, true)).toBeGreaterThanOrEqual(0.95);
     expect(rate("hornet", 15, true)).toBeGreaterThanOrEqual(0.95);
