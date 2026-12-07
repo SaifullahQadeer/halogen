@@ -1006,7 +1006,12 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .lp-actions .btn { padding: 9px 16px; font-size: 13px; }
 .lp-actions .btn[disabled] { opacity: 0.55; cursor: default; }
 /* Sound-pack scope image: multiplied over the view (white lens = clear, black housing), drawn reticle hidden. */
-.scope.pack { background: #000 var(--scope-img) center / min(100vh, 100vw) no-repeat; mix-blend-mode: multiply; }
+/* The pack's scope image has a clear (transparent) lens and an opaque black housing: drawn as is, with black bars where the
+   screen is wider than the square image. */
+.scope.pack { --sq: min(100vh, 100vw); background: var(--scope-img) center / var(--sq) var(--sq) no-repeat; }
+.scope.pack::before, .scope.pack::after { content: ""; position: absolute; top: 0; bottom: 0; width: calc((100vw - var(--sq)) / 2); background: #000; }
+.scope.pack::before { left: 0; }
+.scope.pack::after { right: 0; }
 .scope.pack > * { display: none; }
 
 /* ── Settings in DEADSHOT's layout (ui/SettingsPanel.ts, docs/DEADSHOT-SETTINGS.md) ── */
