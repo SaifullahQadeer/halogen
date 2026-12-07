@@ -142,13 +142,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     magSize: 2,
     reloadTime: 2.6,
     // Centre slug, a tight inner cross and a wider outer ring of five.
-    pelletPattern: [[0, 0], ...ring(6, 0.45), ...ring(6, 0.9, Math.PI / 6)], // 13 pellets in a fixed pattern
+    pelletPattern: [[0, 0], ...ring(6, 0.35), ...ring(6, 0.7, Math.PI / 6)], // 13 pellets in a fixed, tighter pattern
     drawTime: 0.35,
     adsTime: 0.13,
     adsFovScale: 0.88,
     scoped: false,
     moveSpeedScale: 0.98,
-    spread: { hip: 4.6 * deg, ads: 3.5 * deg, move: 0.6 * deg, air: 1.2 * deg, perShot: 0, max: 6 * deg, recovery: 20 * deg, firstShot: 1 },
+    spread: { hip: 3.4 * deg, ads: 2.4 * deg, move: 0.5 * deg, air: 1.0 * deg, perShot: 0, max: 4.5 * deg, recovery: 20 * deg, firstShot: 1 },
     recoil: { pitch: 2.21 * deg, yaw: 0.455 * deg, recovery: 6, max: 8 * deg, pattern: [0.4, -0.3, 0.25, -0.35], sustain: 1 },
     stats: { damage: 0.7, rate: 0.35, range: 0.22, control: 0.45, mobility: 0.8 },
   },

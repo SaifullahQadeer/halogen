@@ -89,7 +89,7 @@ export class AudioEngine {
   /** Reused output chains (creating nodes costs 40-100 µs each on the main thread). */
   private spatialVoices: Voice[] = [];
   private flatVoices: Voice[] = [];
-  private volumes = { master: 0.8, sfx: 0.9 };
+  private volumes = { master: 0.8, sfx: 0.7 };
 
   private shots: Partial<Record<WeaponId, Sound>> = {};
   private aimed: Sound | null = null;
@@ -357,7 +357,7 @@ export class AudioEngine {
     // Far away the crack is absorbed long before the rumble.
     const far = at ? Math.min(1, Math.max(0, (d - 12) / 45)) : 0;
     const lowpass = at ? Math.max(900, 16000 * Math.exp(-d / 40)) : 0;
-    this.play(s, at, (at ? 0.95 : 0.58) * (1 - far * 0.5), { distanceScale: 4, lowpass, pitch: 0.05 });
+    this.play(s, at, (at ? 0.7 : 0.45) * (1 - far * 0.5), { distanceScale: 4, lowpass, pitch: 0.05 });
   }
 
   /** Reload beats per weapon (shell-fed guns follow the sim's shell count). */

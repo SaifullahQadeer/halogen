@@ -134,7 +134,7 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 13,
+  version: 14,
   playerName: "Operator",
   sensitivity: 3.5,
   sensitivityY: 1.0,
@@ -170,7 +170,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   // 45 fps, ClientGame.guardFrameRate steps the preset down, and only at Performance turns this on.
   dynamicResolution: false,
   masterVolume: 0.8,
-  sfxVolume: 0.9,
+  sfxVolume: 0.7,
   ambienceVolume: 0.5,
   bindings: { ...DEFAULT_BINDINGS },
   loadout: { ...DEFAULT_LOADOUT },
@@ -250,6 +250,11 @@ export class Settings {
       this.data.tracers = false;
       this.data.fov = 100;
       this.data.sensitivity = 3.5;
+      this.save();
+    }
+    // v14: sound effects were too loud (hit ticks and shots); lowered once for existing players.
+    if (stored && v < 14) {
+      this.data.sfxVolume = Math.min(this.data.sfxVolume, 0.7);
       this.save();
     }
     // v12: one gun per player: the old primary weapon becomes the gun.

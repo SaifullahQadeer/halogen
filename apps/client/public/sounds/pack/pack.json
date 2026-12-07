@@ -5,7 +5,7 @@
       "files": [
         "scar2.mp3"
       ],
-      "gain": 0.9
+      "gain": 0.85
     },
     "hornet": {
       "files": [
@@ -23,13 +23,13 @@
       "files": [
         "heavy-sniper.mp3"
       ],
-      "gain": 1.0
+      "gain": 0.85
     },
     "breaker": {
       "files": [
         "shotgun.mp3"
       ],
-      "gain": 1.0
+      "gain": 0.8
     }
   },
   "aimedShot": {
@@ -79,13 +79,13 @@
       "files": [
         "hitmark.mp3"
       ],
-      "gain": 0.7
+      "gain": 0.4
     },
     "hitHead": {
       "files": [
         "good_headshot.mp3"
       ],
-      "gain": 0.7
+      "gain": 0.5
     },
     "kill": {
       "files": [
@@ -115,7 +115,7 @@
       "files": [
         "death.mp3"
       ],
-      "gain": 0.6
+      "gain": 0.4
     },
     "dryFire": {
       "files": [
