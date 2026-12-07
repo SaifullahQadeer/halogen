@@ -1336,3 +1336,16 @@ table.sb tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .pl-rule-opts { display: flex; flex-wrap: wrap; gap: 5px; }
 .pl-opt.sm { height: 26px; padding: 0 9px; font-size: 12px; letter-spacing: 0.04em; flex: 1 1 auto; }
 .pl-reset { margin-top: 8px; width: 100%; }
+
+.name-prompt { z-index: 60; }
+.name-body { padding: 6px 22px 4px; }
+.name-input { width: 100%; font-size: 20px; padding: 12px 14px; text-align: center; letter-spacing: 0.04em; }
+.name-hint { margin: 8px 0 0; font-size: 13px; color: var(--text-2); text-align: center; }
+.name-hint.bad { color: #ff6b6b; }
+
+.acct { display: flex; align-items: center; gap: 10px; margin-right: 14px; }
+.acct-who { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
+.acct-who b { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+.acct-who span { font-size: 12px; color: var(--text-2); }
+.acct-google { min-height: 32px; }
+.lobby-right { display: flex; align-items: center; gap: 18px; }

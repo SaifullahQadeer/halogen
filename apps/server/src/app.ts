@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { initPhysics } from "@halogen/shared";
+import { getProfiles, handleApi } from "./http/accounts";
 import { serverInfo } from "./http/info";
 import { createStaticHandler } from "./http/static";
 import { ArenaRoom } from "./rooms/ArenaRoom";
@@ -40,6 +41,8 @@ export const createGameServer = async (opts: GameServerOptions = {}) => {
   const httpServer = http.createServer();
   // Lower latency for the small, frequent WebSocket frames.
   httpServer.on("connection", (socket) => socket.setNoDelay(true));
+  const profiles = getProfiles();
+  const googleClientId = process.env.GOOGLE_CLIENT_ID ?? "";
   const serveClient = opts.serveClient ?? process.env.HALOGEN_SERVE_CLIENT !== "0";
   const statics = createStaticHandler(opts.clientDir ?? process.env.HALOGEN_CLIENT_DIR ?? DEFAULT_CLIENT_DIR);
 
@@ -62,6 +65,7 @@ export const createGameServer = async (opts: GameServerOptions = {}) => {
   const halogenHttp = (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => {
     const urlPath = (req.url ?? "/").split("?")[0];
     stripColyseusCors(res);
+    if (handleApi(req, res, urlPath, { store: profiles, googleClientId })) return;
     if (urlPath === "/__halogen/info") {
       if (req.method !== "GET" && req.method !== "HEAD") {
         res.statusCode = 405;

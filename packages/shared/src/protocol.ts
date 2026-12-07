@@ -273,6 +273,8 @@ export interface JoinOptions {
    * enter with Msg.Deploy. Quick play leaves it off and drops straight in.
    */
   pickTeam?: boolean;
+  /** The player's account token (see the server's /api/profile): their matches count towards their career. */
+  token?: string;
 }
 
 /** Options for creating an online room (validated server-side). */

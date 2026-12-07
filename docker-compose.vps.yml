@@ -1,0 +1,22 @@
+# The production VPS (behind Traefik, https://cloudsecurevpn.online): docker compose -f docker-compose.vps.yml up -d
+name: halogen
+services:
+  halogen:
+    build: .
+    container_name: halogen
+    restart: unless-stopped
+    environment:
+      PORT: "2567"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+    ports:
+      - "127.0.0.1:2567:2567"
+    volumes:
+      - halogen-data:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.halogen.rule=Host(`cloudsecurevpn.online`) || Host(`www.cloudsecurevpn.online`)
+      - traefik.http.routers.halogen.entrypoints=websecure
+      - traefik.http.routers.halogen.tls.certresolver=letsencrypt
+      - traefik.http.services.halogen.loadbalancer.server.port=2567
+volumes:
+  halogen-data:

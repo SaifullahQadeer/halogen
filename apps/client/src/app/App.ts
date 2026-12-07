@@ -24,6 +24,8 @@ import { LocalSession } from "../session/LocalSession";
 import { NetworkSession } from "../session/NetworkSession";
 import type { Session } from "../session/Session";
 import { h } from "../ui/dom";
+import { account } from "../net/Account";
+import { askName } from "../ui/NamePrompt";
 import { MainMenu, type Section } from "../ui/MainMenu";
 import { padNavigate } from "../ui/PadNav";
 import { selectWeapon } from "../ui/WeaponSelect";
@@ -111,7 +113,7 @@ export class App {
       try {
         TextureLibrary.painted = this.settings.data.paintedStyle;
         // Photos and every model load at the same time (they used to go one after the other).
-        await Promise.all([this.gfx.materials.tex.preloadPhotos(() => undefined), ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load(), FpRig.load()]);
+        await Promise.all([this.gfx.materials.tex.preloadPhotos(() => undefined), ScanLibrary.load(), TreeLibrary.load(), BackdropLibrary.load(), GunLibrary.load(), MapModels.load([getMap(MAPS[this.settings.data.match.mapId] ? this.settings.data.match.mapId : "arena").model])]);
       } finally {
         window.clearInterval(ticker);
       }
@@ -152,6 +154,11 @@ export class App {
     this.settings.onChange(() => this.applySettings());
     this.installUiSounds();
     loading.remove();
+    if (!this.settings.data.nameSet) await askName(this.ui, this.settings);
+    void account.init(this.settings);
+    // Not needed in the menus: the first-person arms (11 MB) and the other maps' models load now, while the player
+    // picks a mode; starting a match waits for them (prepareMatch) instead of the page load doing it.
+    this.fpReady = FpRig.load().then(() => MapModels.load()).catch(() => undefined);
     // Opened from the game server itself (a friend's Hostinger Preview link): straight to Online, so the
     // lobby channel is joined and everyone shows up under "Players online" at once.
     this.showMenu((await served) ? "online" : "play");
@@ -332,6 +339,21 @@ export class App {
     }
   }
 
+  private fpReady: Promise<void> | null = null;
+  private fpWarmed = false;
+
+  /** Before the first match: the first-person arms are in and their shaders compiled (a short "getting ready" screen if not yet). */
+  private async prepareMatch() {
+    if (this.fpWarmed) return;
+    const overlay = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "step" }, "Getting your weapons ready"));
+    this.ui.append(overlay);
+    await nextFrame();
+    await (this.fpReady ??= FpRig.load().then(() => MapModels.load()).catch(() => undefined));
+    await this.gfx.warmup([], 6000);
+    this.fpWarmed = true;
+    overlay.remove();
+  }
+
   /** Load a different map (dims the screen briefly, recompiles its shaders). */
   private async switchMap(id: string) {
     if (!MAPS[id] || this.map.id === id) return;
@@ -339,6 +361,7 @@ export class App {
     const overlay = h("div", { class: "screen loading" }, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "step" }, `Loading ${next.name}`));
     this.ui.append(overlay);
     await nextFrame();
+    await MapModels.load([next.model]);
     this.map = next;
     this.gfx.loadMap(next);
     this.applySettings();
@@ -349,6 +372,7 @@ export class App {
   /** Offline match: load the arena, ask for the weapons over it (`askWeapon`), then deploy. */
   private async startMatch(match: MatchSettings, name: string, askWeapon = true) {
     this.audio.unlock();
+    await this.prepareMatch();
     this.lastMatch = { match, name };
     await this.switchMap(match.mapId);
     if (askWeapon) {
@@ -372,6 +396,7 @@ export class App {
   /** Online: attach a predicted/interpolated session to a joined room. */
   private async startOnline(room: Room) {
     this.audio.unlock();
+    await this.prepareMatch();
     let session: NetworkSession | null = null;
     try {
       // Online prediction must match the server: shipped movement values only.

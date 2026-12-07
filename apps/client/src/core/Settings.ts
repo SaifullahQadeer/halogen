@@ -53,6 +53,7 @@ export type CrosshairStyle = "cross" | "dot" | "circle";
 export interface SettingsData {
   version: number;
   playerName: string;
+  nameSet: boolean;
   sensitivity: number;
   /** Vertical look speed relative to horizontal (1 = same). */
   sensitivityY: number;
@@ -134,8 +135,10 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 14,
+  version: 15,
   playerName: "Operator",
+  /** The player has chosen a name (asked once on the first visit). */
+  nameSet: false,
   sensitivity: 3.5,
   sensitivityY: 1.0,
   adsSensitivity: 0.85,
@@ -257,6 +260,8 @@ export class Settings {
       this.data.sfxVolume = Math.min(this.data.sfxVolume, 0.7);
       this.save();
     }
+    // v15: the name is asked on the first visit; players who already picked one are not asked.
+    if (stored && v < 15 && this.data.playerName !== "Operator") this.data.nameSet = true;
     // v12: one gun per player: the old primary weapon becomes the gun.
     const oldGun = (stored as { loadout?: { primary?: unknown } } | null)?.loadout?.primary;
     if (stored && v < 12 && typeof oldGun === "string" && isValidLoadout({ weapon: oldGun as WeaponId })) this.data.loadout.weapon = oldGun as WeaponId;

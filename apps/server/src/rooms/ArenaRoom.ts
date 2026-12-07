@@ -38,6 +38,7 @@ import {
   type RoomMember,
   type RoomMeta,
 } from "@halogen/shared";
+import { getProfiles } from "../http/accounts";
 import { ArenaState, NetObjective, NetPlayer } from "./schema";
 
 /** Per-connection input buffer and bookkeeping. */
@@ -52,6 +53,8 @@ interface Seat {
   ping: number;
   /** Group lobby: pressed Ready (cleared when a match starts or the room returns to waiting). */
   ready: boolean;
+  /** The signed-in or guest profile whose career this player's matches are added to. */
+  profileId?: string;
 }
 
 const MAX_QUEUE = 10;
@@ -177,11 +180,25 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     const loadout = options.loadout && isValidLoadout(options.loadout) ? options.loadout : DEFAULT_LOADOUT;
     this.world.addPlayer({ id: client.sessionId, name, isBot: false, loadout, color: this.nextColor(), pending });
     const last = emptyInput(0);
-    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, buffering: true, last, recvThisSecond: 0, ping: 0, ready: false });
+    const profile = getProfiles().byTokenValue((options as { token?: unknown }).token);
+    this.seats.set(client.sessionId, { client, queue: [], lastSeq: 0, buffering: true, last, recvThisSecond: 0, ping: 0, ready: false, profileId: profile?.id });
     if (!this.hostId) this.hostId = client.sessionId;
     this.queueEvent({ type: "joined", player: client.sessionId, name });
     this.balanceBots();
     this.publishMeta();
+  }
+
+  /** The match just ended: add it to the career of every player who has a profile. */
+  private recordCareers() {
+    const w = this.world;
+    const winner = w.winnerId ? w.players.get(w.winnerId) : undefined;
+    const team = isTeamMode(w.settings.mode);
+    for (const [id, seat] of this.seats) {
+      const p = w.players.get(id);
+      if (!seat.profileId || !p || p.pending || p.isBot) continue;
+      const won = !!winner && (team ? w.teamOf(p) === w.teamOf(winner) && w.teamOf(p) >= 0 : winner.id === id);
+      getProfiles().record(seat.profileId, { wins: won ? 1 : 0, kills: p.kills, deaths: p.deaths, assists: p.assists, headshots: p.headshots, shots: p.shotsFired, hits: p.shotsHit, score: p.score });
+    }
   }
 
   /** Unexpected disconnect: hold the seat for 10 s so the SDK can reconnect. */
@@ -479,6 +496,7 @@ export class ArenaRoom extends Room<{ state: InstanceType<typeof ArenaState>; me
     if (this.world.phase === "ended") {
       if (this.intermission <= 0) {
         this.intermission = NET.intermission;
+        this.recordCareers();
         this.publishMeta();
       }
       this.intermission -= TICK_DT;

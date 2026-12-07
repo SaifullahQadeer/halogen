@@ -14,9 +14,10 @@ export class MapModels {
     return this.models.get(url) ?? null;
   }
 
-  static async load() {
+  /** Load the models of the given maps' files (default: every map's). Each is fetched once. */
+  static async load(only?: (string | undefined)[]) {
     const loader = new GLTFLoader();
-    const urls = [...new Set(Object.values(MAPS).map((m) => m.model).filter((u): u is string => !!u))];
+    const urls = [...new Set((only ?? Object.values(MAPS).map((m) => m.model)).filter((u): u is string => !!u))];
     await Promise.all(
       urls.map(async (url) => {
         if (this.models.has(url)) return;

@@ -4,6 +4,8 @@ import type { Input } from "../core/Input";
 import { defaultServerUrl, lastServerInfo, normalizeServerUrl, type OnlineService } from "../net/OnlineService";
 import type { Settings } from "../core/Settings";
 import { levelOf, loadCareer } from "../core/Career";
+import { account } from "../net/Account";
+import { accountChip } from "./AccountChip";
 import { clear, escapeName, h, hex } from "./dom";
 import { copyText, displayUrl, inviteLinks } from "./share";
 import { privateLobby } from "./PrivateLobby";
@@ -63,6 +65,7 @@ export class MainMenu {
   private lobbyBox: HTMLElement;
   private cta: HTMLElement;
   private toast: HTMLElement;
+  private chip = accountChip();
   private unsub: () => void;
   private unsubOnline: () => void;
   private unsubInvite: () => void;
@@ -117,7 +120,7 @@ export class MainMenu {
         "header",
         { class: "lobby-top" },
         h("div", { class: "lobby-brand" }, brandMark(), h("div", null, h("div", { class: "brand" }, "HALOGEN"), h("div", { class: "sub" }, "Arena combat"))),
-        nav,
+        h("div", { class: "lobby-right" }, this.chip.el, nav),
       ),
       h("div", { class: "menu-left" }, this.panel),
       h("aside", { class: "menu-side" }, this.cta),
@@ -158,6 +161,8 @@ export class MainMenu {
 
   private joinOptions(pickTeam = false): JoinOptions {
     const o: JoinOptions = { name: this.settings.data.playerName || "Operator", loadout: this.settings.data.loadout };
+    // Lets the server add this match to the player's career.
+    if (account.token) o.token = account.token;
     if (pickTeam) o.pickTeam = true;
     return o;
   }
@@ -726,6 +731,7 @@ export class MainMenu {
     this.unsubOnline();
     this.unsubInvite();
     clearInterval(this.pingTimer);
+    this.chip.dispose();
     this.loadoutDispose?.();
     this.el.remove();
   }
