@@ -962,7 +962,8 @@ describe("shotguns", () => {
     for (const id of ["breaker"] as WeaponId[]) {
       const def = WEAPONS[id];
       expect(def.pelletPattern?.length, id).toBe(def.pellets);
-      for (const [x, y] of def.pelletPattern!) expect(Math.hypot(x, y)).toBeLessThanOrEqual(1);
+      // DEADSHOT's blast spreads to about 1.6x the crosshair (measured), so the outer pellets sit a bit outside the cone.
+      for (const [x, y] of def.pelletPattern!) expect(Math.hypot(x, y)).toBeLessThanOrEqual(1.6);
     }
   });
 

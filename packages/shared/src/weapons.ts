@@ -105,7 +105,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minDamageScale: 1, // keeps its damage at range
     range: 220,
     magSize: 30,
-    reloadTime: 2.2,
+    reloadTime: 1.7, // DEADSHOT assault rifle: 30 rounds, 1.7 s
     drawTime: 0.3,
     adsTime: 0.12,
     adsFovScale: 0.78,
@@ -140,15 +140,15 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minDamageScale: 0.12,
     range: 60,
     magSize: 2,
-    reloadTime: 2.6,
+    reloadTime: 1.6, // DEADSHOT: shotgun 2 shells, 1.6 s
     // Centre slug, a tight inner cross and a wider outer ring of five.
-    pelletPattern: [[0, 0], ...ring(6, 0.35), ...ring(6, 0.7, Math.PI / 6)], // 13 pellets in a fixed, tighter pattern
+    pelletPattern: [[0, 0], ...ring(6, 0.8), ...ring(6, 1.57, Math.PI / 6)], // 13 pellets: a cluster about 1.6x the crosshair (measured on DEADSHOT's shotgun)
     drawTime: 0.35,
     adsTime: 0.13,
     adsFovScale: 0.88,
     scoped: false,
     moveSpeedScale: 0.98,
-    spread: { hip: 3.4 * deg, ads: 2.4 * deg, move: 0.5 * deg, air: 1.0 * deg, perShot: 0, max: 4.5 * deg, recovery: 20 * deg, firstShot: 1 },
+    spread: { hip: 2.8 * deg, ads: 2.1 * deg, move: 0.4 * deg, air: 0.9 * deg, perShot: 0, max: 3.8 * deg, recovery: 20 * deg, firstShot: 1 },
     recoil: { pitch: 2.21 * deg, yaw: 0.455 * deg, recovery: 6, max: 8 * deg, pattern: [0.4, -0.3, 0.25, -0.35], sustain: 1 },
     stats: { damage: 0.7, rate: 0.35, range: 0.22, control: 0.45, mobility: 0.8 },
   },
@@ -168,7 +168,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minDamageScale: 1,
     range: 300,
     magSize: 3,
-    reloadTime: 2.5,
+    reloadTime: 2.03, // DEADSHOT sniper rifle: 3 rounds, 2.03 s
     drawTime: 0.4,
     adsTime: 0.18,
     adsFovScale: 0.28,
@@ -195,7 +195,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minDamageScale: 0.5,
     range: 150,
     magSize: 40,
-    reloadTime: 2.2,
+    reloadTime: 1.5, // DEADSHOT SMG: 40 rounds, 1.5 s
     drawTime: 0.22,
     adsTime: 0.09,
     adsFovScale: 0.86,

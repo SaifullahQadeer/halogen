@@ -1120,7 +1120,7 @@ export class ClientGame {
     // Newest sim spread (the cone the next round uses), eased ~35 ms so bloom
     // opens and closes smoothly instead of jumping a step per shot / tick.
     this.spreadView += (me.spread - this.spreadView) * (1 - Math.exp(-dt / 0.035));
-    this.crosshairKick *= Math.exp(-dt * 16);
+    this.crosshairKick *= Math.exp(-dt * (this.crosshairKick > 1.5 ? 5 : 16));
     const spreadPx = (Math.tan(this.spreadView) / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) * (window.innerHeight / 2) + this.crosshairKick * 4;
     const scoped = w.scoped ? THREE.MathUtils.clamp((ads - 0.85) / 0.15, 0, 1) : 0;
     this.hud.update(
@@ -1476,7 +1476,8 @@ export class ClientGame {
               if (i === 0 || pellets <= 3) this.audio.impact(kind, imp.point, cam.position);
             }
           });
-          if (local) this.crosshairKick = 1;
+          // DEADSHOT's crosshair opens wide for a moment after a shotgun blast (about +3% of the screen height).
+          if (local) this.crosshairKick = e.impacts.length > 3 ? 7 : 1;
           if (local && this.session.online) this.predictHitMarker(e.impacts);
           break;
         }

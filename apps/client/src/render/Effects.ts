@@ -393,7 +393,7 @@ export class Effects {
       return;
     }
     if (kind === "metal") {
-      this.decal(point, normal, 0xb9b4a8, 0.8);
+      this.decal(point, normal, 0xb9b4a8, 1.6);
       for (let i = 0; i < 6 * n; i++) {
         const sp = 3 + Math.random() * 5;
         this.spark(point.x, point.y, point.z, (nx + R() * 1.6) * sp, (ny + R() * 1.6 + 0.4) * sp, (nz + R() * 1.6) * sp, 0.15 + Math.random() * 0.25, 1, 0.75, 0.4);
@@ -402,7 +402,7 @@ export class Effects {
       return;
     }
     // Concrete / polymer: chips + dust puff + dark hole.
-    this.decal(point, normal, kind === "polymer" ? 0x6a6a6a : 0xffffff, 1);
+    this.decal(point, normal, kind === "polymer" ? 0x6a6a6a : 0xffffff, 3.2);
     const dustCol = kind === "polymer" ? 0x55534e : 0x9a8f80;
     this.puff(point.x, point.y, point.z, nx * 1.4, ny * 1.4 + 0.25, nz * 1.4, 0.7 + Math.random() * 0.3, dustCol, 0.06, 0.55, 0.65, -0.2, 3.2);
     this.puff(point.x, point.y, point.z, nx * 0.6 + R() * 0.4, ny * 0.6 + 0.4, nz * 0.6 + R() * 0.4, 1.1, dustCol, 0.1, 0.8, 0.35, -0.3, 2.2);
