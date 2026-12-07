@@ -825,10 +825,8 @@ export class ClientGame {
         s.qualityAuto = false;
       });
       this.hud.info(`Graphics lowered to ${next === "medium" ? "Balanced" : "Performance"} to keep the game smooth (Settings › Video)`);
-    } else if (!d.dynamicResolution) {
-      this.settings.update((s) => (s.dynamicResolution = true));
-      this.hud.info("Dynamic resolution switched on to keep the game smooth (Settings › Video)");
     }
+    // At the lowest preset it stops there: dynamic resolution (a blurrier picture) is only ever switched on by the player.
   }
 
   private curById = new Map<string, PlayerSnapshot>();

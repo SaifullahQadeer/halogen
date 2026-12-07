@@ -135,7 +135,7 @@ export interface SettingsData {
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
-  version: 16,
+  version: 17,
   playerName: "Operator",
   /** The player has chosen a name (asked once on the first visit). */
   nameSet: false,
@@ -258,6 +258,14 @@ export class Settings {
     // v14: sound effects were too loud (hit ticks and shots); lowered once for existing players.
     if (stored && v < 14) {
       this.data.sfxVolume = Math.min(this.data.sfxVolume, 0.7);
+      this.save();
+    }
+    // v17: the guard used to switch dynamic resolution on for good, which blurs the whole picture (menus included):
+    // back to the fixed, sharp resolution that is the default.
+    if (stored && v < 17) {
+      this.data.dynamicResolution = false;
+      this.data.renderScale = 1;
+      this.data.qualityAuto = true;
       this.save();
     }
     // v16: the automatic graphics guard used to step down for good after the first seconds of hitching; the quality is

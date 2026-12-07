@@ -158,7 +158,8 @@ export class App {
     void account.init(this.settings);
     // Not needed in the menus: the first-person arms (11 MB) and the other maps' models load now, while the player
     // picks a mode; starting a match waits for them (prepareMatch) instead of the page load doing it.
-    this.fpReady = FpRig.load().then(() => MapModels.load()).catch(() => undefined);
+    // (a few seconds after the menu is up, so decoding them never competes with its first frames)
+    this.fpReady = new Promise<void>((r) => setTimeout(r, 4000)).then(() => FpRig.load()).then(() => MapModels.load()).catch(() => undefined);
     // Opened from the game server itself (a friend's Hostinger Preview link): straight to Online, so the
     // lobby channel is joined and everyone shows up under "Players online" at once.
     this.showMenu((await served) ? "online" : "play");
